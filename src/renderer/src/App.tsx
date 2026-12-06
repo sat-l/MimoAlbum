@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AppInfo } from '@shared/ipc'
 import type { LibraryFilter } from '@shared/library'
 import { SettingsPanel } from './SettingsPanel'
 import { LibraryView } from './LibraryView'
 import { Prompt, type PromptRequest } from './Prompt'
 import { useLibrary } from './useLibrary'
+import { viewGone } from './view-gone'
 
 export type View = LibraryFilter | { type: 'settings' }
 
@@ -20,10 +21,12 @@ export function App() {
   }, [])
 
   // Leave an album or tag view that no longer exists (deleted album, last use of a tag removed).
+  const seen = useRef({ albums: new Set<number>(), tags: new Set<number>() })
   useEffect(() => {
     if (!lib.loaded) return
-    if (view.type === 'album' && !lib.albums.some((a) => a.id === view.id)) setView({ type: 'all' })
-    if (view.type === 'tag' && !lib.tags.some((t) => t.id === view.id)) setView({ type: 'all' })
+    const current = { albums: new Set(lib.albums.map((a) => a.id)), tags: new Set(lib.tags.map((t) => t.id)) }
+    if (viewGone(view, seen.current, current)) setView({ type: 'all' })
+    seen.current = current
   }, [lib.loaded, lib.albums, lib.tags, view])
 
   const is = (v: View) => JSON.stringify(v) === JSON.stringify(view)
