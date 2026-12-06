@@ -1,0 +1,168 @@
+import { DatabaseSync, type StatementSync } from 'node:sqlite'
+import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+import type { MediaMetadata } from '@shared/media'
+import type { LibraryFolder, LibraryStats, MediaSummary } from '@shared/library'
+
+const SCHEMA_VERSION = 1
+
+/** What we remember about a file on disk, to detect changes without re-reading it. */
+export interface FileStamp {
+  id: number
+  path: string
+  size: number
+  mtimeMs: number
+}
+
+/** Sort key in milliseconds. Times without a zone are treated as UTC, so they sort by wall-clock time. */
+export function captureSortKey(capturedAt: string, hasTimeZone: boolean): number {
+  const t = Date.parse(hasTimeZone ? capturedAt : `${capturedAt}Z`)
+  return Number.isNaN(t) ? 0 : t
+}
+
+/**
+ * The library database (SQLite, in the user data folder). It stores only metadata:
+ * original files are never modified.
+ */
+export class LibraryDb {
+  readonly db: DatabaseSync
+  private stmts: Record<string, StatementSync> = {}
+
+  constructor(file: string) {
+    if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true })
+    this.db = new DatabaseSync(file)
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;')
+    this.migrate()
+  }
+
+  private migrate() {
+    const version = (this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
+    if (version < 1) {
+      this.db.exec(`
+        CREATE TABLE folders (
+          id INTEGER PRIMARY KEY,
+          path TEXT NOT NULL UNIQUE,
+          added_at TEXT NOT NULL
+        );
+        CREATE TABLE media (
+          id INTEGER PRIMARY KEY,
+          folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+          path TEXT NOT NULL UNIQUE,
+          size INTEGER NOT NULL,
+          mtime_ms REAL NOT NULL,
+          kind TEXT NOT NULL,
+          width INTEGER,
+          height INTEGER,
+          orientation INTEGER NOT NULL DEFAULT 1,
+          captured_at TEXT NOT NULL,
+          captured_at_source TEXT NOT NULL,
+          has_time_zone INTEGER NOT NULL,
+          sort_key INTEGER NOT NULL,
+          make TEXT,
+          model TEXT,
+          lat REAL,
+          lon REAL,
+          alt REAL,
+          duration_sec REAL,
+          errors TEXT,
+          indexed_at TEXT NOT NULL
+        );
+        CREATE INDEX media_folder ON media(folder_id);
+        CREATE INDEX media_sort ON media(sort_key DESC);
+      `)
+    }
+    this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+  }
+
+  private stmt(sql: string): StatementSync {
+    return (this.stmts[sql] ??= this.db.prepare(sql))
+  }
+
+  transaction<T>(fn: () => T): T {
+    this.db.exec('BEGIN')
+    try {
+      const result = fn()
+      this.db.exec('COMMIT')
+      return result
+    } catch (e) {
+      this.db.exec('ROLLBACK')
+      throw e
+    }
+  }
+
+  addFolder(path: string): LibraryFolder {
+    this.stmt('INSERT OR IGNORE INTO folders (path, added_at) VALUES (?, ?)').run(path, new Date().toISOString())
+    return this.listFolders().find((f) => f.path === path)!
+  }
+
+  removeFolder(id: number) {
+    this.stmt('DELETE FROM folders WHERE id = ?').run(id)
+  }
+
+  listFolders(): LibraryFolder[] {
+    const rows = this.stmt(
+      `SELECT f.id, f.path, f.added_at, COUNT(m.id) AS n
+       FROM folders f LEFT JOIN media m ON m.folder_id = f.id
+       GROUP BY f.id ORDER BY f.path`
+    ).all() as { id: number; path: string; added_at: string; n: number }[]
+    return rows.map((r) => ({ id: r.id, path: r.path, addedAt: r.added_at, itemCount: r.n }))
+  }
+
+  stamps(folderId: number): FileStamp[] {
+    return (this.stmt('SELECT id, path, size, mtime_ms FROM media WHERE folder_id = ?').all(folderId) as {
+      id: number
+      path: string
+      size: number
+      mtime_ms: number
+    }[]).map((r) => ({ id: r.id, path: r.path, size: r.size, mtimeMs: r.mtime_ms }))
+  }
+
+  upsertMedia(folderId: number, path: string, size: number, mtimeMs: number, m: MediaMetadata) {
+    this.stmt(
+      `INSERT INTO media (folder_id, path, size, mtime_ms, kind, width, height, orientation, captured_at,
+         captured_at_source, has_time_zone, sort_key, make, model, lat, lon, alt, duration_sec, errors, indexed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(path) DO UPDATE SET
+         folder_id = excluded.folder_id, size = excluded.size, mtime_ms = excluded.mtime_ms, kind = excluded.kind,
+         width = excluded.width, height = excluded.height, orientation = excluded.orientation,
+         captured_at = excluded.captured_at, captured_at_source = excluded.captured_at_source,
+         has_time_zone = excluded.has_time_zone, sort_key = excluded.sort_key, make = excluded.make,
+         model = excluded.model, lat = excluded.lat, lon = excluded.lon, alt = excluded.alt,
+         duration_sec = excluded.duration_sec, errors = excluded.errors, indexed_at = excluded.indexed_at`
+    ).run(
+      folderId, path, size, mtimeMs, m.kind, m.width, m.height, m.orientation, m.capturedAt, m.capturedAtSource,
+      m.hasTimeZone ? 1 : 0, captureSortKey(m.capturedAt, m.hasTimeZone), m.make, m.model,
+      m.gps?.lat ?? null, m.gps?.lon ?? null, m.gps?.alt ?? null, m.durationSec,
+      m.errors.length ? JSON.stringify(m.errors) : null, new Date().toISOString()
+    )
+  }
+
+  /** A file was moved or renamed: keep its row (and later its albums/tags), just update the path. */
+  moveMedia(id: number, newPath: string, mtimeMs: number) {
+    this.stmt('UPDATE media SET path = ?, mtime_ms = ? WHERE id = ?').run(newPath, mtimeMs, id)
+  }
+
+  removeMedia(ids: number[]) {
+    const del = this.stmt('DELETE FROM media WHERE id = ?')
+    for (const id of ids) del.run(id)
+  }
+
+  stats(): LibraryStats {
+    const r = this.stmt(
+      `SELECT SUM(kind = 'photo') AS photos, SUM(kind = 'video') AS videos, (SELECT COUNT(*) FROM folders) AS folders FROM media`
+    ).get() as { photos: number | null; videos: number | null; folders: number }
+    return { photos: r.photos ?? 0, videos: r.videos ?? 0, folders: r.folders }
+  }
+
+  listMedia(offset = 0, limit = 200): MediaSummary[] {
+    return (this.stmt(
+      `SELECT id, path, kind, captured_at, width, height FROM media ORDER BY sort_key DESC, id DESC LIMIT ? OFFSET ?`
+    ).all(limit, offset) as { id: number; path: string; kind: 'photo' | 'video'; captured_at: string; width: number | null; height: number | null }[]).map(
+      (r) => ({ id: r.id, path: r.path, kind: r.kind, capturedAt: r.captured_at, width: r.width, height: r.height })
+    )
+  }
+
+  close() {
+    this.db.close()
+  }
+}

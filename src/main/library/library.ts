@@ -1,0 +1,167 @@
+import { watch, type FSWatcher } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { EventEmitter } from 'node:events'
+import type { LibraryFolder, ScanProgress } from '@shared/library'
+import type { MediaMetadata } from '@shared/media'
+import { LibraryDb } from './db'
+import { scanFolder } from './scanner'
+
+export interface LibraryEvents {
+  progress: [ScanProgress]
+  changed: []
+}
+
+export interface LibraryOptions {
+  /** Debounce for file-system change events before rescanning. */
+  watchDelayMs?: number
+  extract?: (path: string) => Promise<MediaMetadata | null>
+}
+
+/**
+ * Owns the database, runs scans one at a time, and watches imported folders so that
+ * new, changed, renamed and deleted files show up while the app runs.
+ */
+export class Library extends EventEmitter<LibraryEvents> {
+  private watchers = new Map<number, FSWatcher>()
+  private timers = new Map<number, NodeJS.Timeout>()
+  private queue: number[] = []
+  private running: { folderId: number; abort: AbortController } | null = null
+  private idle: Promise<void> = Promise.resolve()
+  private closed = false
+
+  constructor(readonly db: LibraryDb, private readonly opts: LibraryOptions = {}) {
+    super()
+  }
+
+  /** Call once at startup: catches up on changes made while the app was closed, then watches. */
+  start() {
+    for (const f of this.db.listFolders()) {
+      this.watchFolder(f)
+      this.enqueue(f.id)
+    }
+  }
+
+  folders(): LibraryFolder[] {
+    return this.db.listFolders()
+  }
+
+  async addFolder(path: string): Promise<LibraryFolder> {
+    const full = resolve(path)
+    if (!(await stat(full)).isDirectory()) throw new Error('Not a folder')
+    const existing = this.db.listFolders()
+    const inside = existing.find((f) => isInside(full, f.path))
+    if (inside) return inside // already covered by an imported parent folder
+    // A new parent folder replaces imported sub-folders, so files are never listed twice.
+    for (const child of existing.filter((f) => isInside(f.path, full))) this.removeFolder(child.id)
+    const folder = this.db.addFolder(full)
+    this.watchFolder(folder)
+    this.enqueue(folder.id)
+    this.emit('changed')
+    return folder
+  }
+
+  removeFolder(id: number) {
+    if (this.running?.folderId === id) this.running.abort.abort()
+    this.queue = this.queue.filter((q) => q !== id)
+    this.unwatch(id)
+    this.db.removeFolder(id)
+    this.emit('changed')
+  }
+
+  rescan(id?: number) {
+    for (const f of this.db.listFolders()) if (id === undefined || f.id === id) this.enqueue(f.id)
+  }
+
+  /** Cancels the running scan and anything queued. Already-read files stay in the library. */
+  cancel() {
+    this.queue = []
+    this.running?.abort.abort()
+  }
+
+  /** Resolves when no scan is running or queued (used by tests). */
+  async whenIdle() {
+    while (this.running || this.queue.length) await this.idle
+  }
+
+  close() {
+    this.closed = true
+    this.cancel()
+    for (const id of [...this.watchers.keys()]) this.unwatch(id)
+  }
+
+  private enqueue(id: number) {
+    if (this.closed || this.queue.includes(id)) return
+    this.queue.push(id)
+    if (!this.running) this.idle = this.drain()
+  }
+
+  private async drain() {
+    while (this.queue.length && !this.closed) {
+      const folderId = this.queue.shift()!
+      const folder = this.db.listFolders().find((f) => f.id === folderId)
+      if (!folder) continue
+      const abort = new AbortController()
+      this.running = { folderId, abort }
+      const base = { folderId, folderPath: folder.path }
+      let last = 0
+      try {
+        await scanFolder(this.db, folderId, folder.path, {
+          signal: abort.signal,
+          extract: this.opts.extract,
+          onProgress: (p) => {
+            // Throttle UI updates to ~10 per second, but always send phase changes.
+            const now = Date.now()
+            if (p.phase === 'reading' && p.done !== 0 && p.done !== p.total && now - last < 100) return
+            last = now
+            this.emit('progress', { ...base, ...p })
+          }
+        })
+      } catch (e) {
+        if (!abort.signal.aborted) {
+          this.emit('progress', { ...base, phase: 'error', done: 0, total: 0, added: 0, updated: 0, removed: 0, moved: 0, error: String(e) })
+        } else {
+          this.emit('progress', { ...base, phase: 'cancelled', done: 0, total: 0, added: 0, updated: 0, removed: 0, moved: 0 })
+        }
+      } finally {
+        this.running = null
+      }
+      this.emit('changed')
+    }
+  }
+
+  private watchFolder(folder: LibraryFolder) {
+    if (this.watchers.has(folder.id)) return
+    try {
+      const w = watch(folder.path, { recursive: true }, () => this.scheduleRescan(folder.id))
+      w.on('error', () => this.unwatch(folder.id)) // e.g. the folder or drive went away
+      this.watchers.set(folder.id, w)
+    } catch {
+      // Folder missing (e.g. unplugged drive): it is rescanned at next start.
+    }
+  }
+
+  private scheduleRescan(id: number) {
+    clearTimeout(this.timers.get(id))
+    this.timers.set(id, setTimeout(() => this.enqueue(id), this.opts.watchDelayMs ?? 1500))
+  }
+
+  private unwatch(id: number) {
+    this.watchers.get(id)?.close()
+    this.watchers.delete(id)
+    clearTimeout(this.timers.get(id))
+    this.timers.delete(id)
+  }
+}
+
+/** True if `child` is `parent` or inside it. Case-insensitive on Windows. */
+export function isInside(child: string, parent: string): boolean {
+  const norm = (p: string) => {
+    const r = resolve(p)
+    return process.platform === 'win32' ? r.toLowerCase() : r
+  }
+  const c = norm(child)
+  const p = norm(parent)
+  const sep = process.platform === 'win32' ? '\\' : '/'
+  return c === p || c.startsWith(p.endsWith(sep) ? p : p + sep)
+}

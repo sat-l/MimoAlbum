@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react'
 import type { AppInfo } from '@shared/ipc'
 import { SettingsPanel } from './SettingsPanel'
+import { LibraryView } from './LibraryView'
+import { useLibrary } from './useLibrary'
 
 type View = 'library' | 'settings'
 
 export function App() {
   const [view, setView] = useState<View>('library')
   const [info, setInfo] = useState<AppInfo | null>(null)
+  const lib = useLibrary()
 
   useEffect(() => {
     window.mimo.getAppInfo().then(setInfo)
@@ -25,15 +28,7 @@ export function App() {
         <div className="version" data-testid="app-version">{info ? `v${info.version}` : ''}</div>
       </nav>
       <main className="content">
-        {view === 'library' ? (
-          <section className="empty" data-testid="library-empty">
-            <h1>Your library is empty</h1>
-            <p>Import a folder of photos and videos to get started.</p>
-            <button disabled title="Coming in v0.1">Import folder…</button>
-          </section>
-        ) : (
-          <SettingsPanel />
-        )}
+        {view === 'library' ? <LibraryView lib={lib} /> : <SettingsPanel lib={lib} />}
       </main>
     </div>
   )

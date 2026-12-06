@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { join } from 'node:path'
 import log from 'electron-log/main'
 import { IPC, type AppInfo } from '@shared/ipc'
@@ -6,6 +6,8 @@ import { SettingsStore } from './settings-store'
 import { initTelemetry } from './telemetry'
 import { initCrashReporting } from './crash'
 import { initAutoUpdates } from './updater'
+import { LibraryDb } from './library/db'
+import { Library } from './library/library'
 
 // Tests point the app at a throwaway profile.
 if (process.env.MIMO_USER_DATA_DIR) app.setPath('userData', process.env.MIMO_USER_DATA_DIR)
@@ -14,6 +16,15 @@ log.initialize()
 const settings = new SettingsStore(app.getPath('userData'))
 initCrashReporting(settings)
 const telemetry = initTelemetry(settings, app.getVersion())
+const library = new Library(new LibraryDb(join(app.getPath('userData'), 'library.db')), {
+  watchDelayMs: Number(process.env.MIMO_WATCH_DELAY_MS) || undefined
+})
+
+const broadcast = (channel: string, ...args: unknown[]) => {
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send(channel, ...args)
+}
+library.on('progress', (p) => broadcast(IPC.libraryProgress, p))
+library.on('changed', () => broadcast(IPC.libraryChanged))
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -52,13 +63,47 @@ ipcMain.on(IPC.trackEvent, (_e, name: unknown, props: unknown) => {
   if (typeof name === 'string') telemetry.track(name, typeof props === 'object' && props ? (props as Record<string, unknown>) : {})
 })
 
+const isId = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0
+const clampInt = (v: unknown, min: number, max: number, fallback: number) =>
+  Number.isInteger(v) ? Math.min(max, Math.max(min, v as number)) : fallback
+
+ipcMain.handle(IPC.libraryFolders, () => library.folders())
+ipcMain.handle(IPC.libraryAddFolder, async (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender)
+  const opts: Electron.OpenDialogOptions = {
+    title: 'Import folders of photos and videos',
+    properties: ['openDirectory', 'multiSelections']
+  }
+  const res = await (win ? dialog.showOpenDialog(win, opts) : dialog.showOpenDialog(opts))
+  if (res.canceled || res.filePaths.length === 0) return null
+  for (const p of res.filePaths) await library.addFolder(p)
+  telemetry.track('library.folder_added', { count: res.filePaths.length })
+  return library.folders()
+})
+ipcMain.handle(IPC.libraryRemoveFolder, (_e, id: unknown) => {
+  if (isId(id)) library.removeFolder(id)
+  return library.folders()
+})
+ipcMain.handle(IPC.libraryStats, () => library.db.stats())
+ipcMain.handle(IPC.libraryList, (_e, offset: unknown, limit: unknown) =>
+  library.db.listMedia(clampInt(offset, 0, Number.MAX_SAFE_INTEGER, 0), clampInt(limit, 1, 1000, 200))
+)
+ipcMain.handle(IPC.libraryCancel, () => library.cancel())
+ipcMain.handle(IPC.libraryRescan, () => library.rescan())
+
 app.whenReady().then(() => {
   createWindow()
+  library.start()
   telemetry.track('app.started')
   initAutoUpdates(settings)
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+})
+
+app.on('before-quit', () => {
+  library.close()
+  library.db.close()
 })
 
 app.on('window-all-closed', () => {
