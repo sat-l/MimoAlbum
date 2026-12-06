@@ -15,7 +15,7 @@ type Media = { naturalWidth: number; naturalHeight: number; videoWidth: number; 
 async function openItem(name: string) {
   // Find the tile's id from the library, then click it in the grid.
   const id = await win.evaluate(async (n) => {
-    const all = await (window as unknown as { mimo: { library: { list: (o: number, l: number) => Promise<{ id: number; path: string }[]> } } }).mimo.library.list(0, 100)
+    const all = await (globalThis as unknown as { mimo: { library: { list: (o: number, l: number) => Promise<{ id: number; path: string }[]> } } }).mimo.library.list(0, 100)
     return all.find((m) => m.path.endsWith(n))!.id
   }, name)
   const tile = win.locator(`[data-testid="grid-tile"][data-id="${id}"]`)
