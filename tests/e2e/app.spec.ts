@@ -1,17 +1,13 @@
-import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test'
+import { test, expect, type ElectronApplication } from '@playwright/test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
+import { launchApp } from './helpers'
 
 let app: ElectronApplication
 let userData: string
 
-async function launch() {
-  return electron.launch({
-    args: [resolve('out/main/index.js'), ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
-    env: { ...process.env, MIMO_USER_DATA_DIR: userData, MIMO_DISABLE_UPDATES: '1', NODE_OPTIONS: '' }
-  })
-}
+const launch = () => launchApp(userData)
 
 test.beforeEach(async () => {
   userData = mkdtempSync(join(tmpdir(), 'mimo-e2e-'))

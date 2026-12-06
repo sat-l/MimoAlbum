@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { applySettingsPatch, type Settings } from '@shared/settings'
+import { FoldersSettings } from './FoldersSettings'
+import type { LibraryState } from './useLibrary'
 
-export function SettingsPanel() {
+export function SettingsPanel({ lib }: { lib: LibraryState }) {
   const [settings, setSettings] = useState<Settings | null>(null)
 
   useEffect(() => {
@@ -18,6 +20,7 @@ export function SettingsPanel() {
   return (
     <section className="settings" data-testid="settings">
       <h1>Settings</h1>
+      <FoldersSettings lib={lib} />
       <h2>Privacy</h2>
       <p className="hint">Your photos never leave this computer. These reports contain no file names, paths or images.</p>
       <label>

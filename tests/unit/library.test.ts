@@ -1,0 +1,99 @@
+import { cpSync, mkdirSync, mkdtempSync, rmSync, statSync, unlinkSync, utimesSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { LibraryDb } from '../../src/main/library/db'
+import { Library } from '../../src/main/library/library'
+import type { ScanProgress } from '../../src/shared/library'
+
+const FIXTURES = join(__dirname, '..', 'fixtures', 'media')
+
+let dir: string
+let lib: Library
+
+const total = () => lib.db.stats().photos + lib.db.stats().videos
+async function until(check: () => boolean, ms = 10_000) {
+  const end = Date.now() + ms
+  while (!check()) {
+    if (Date.now() > end) throw new Error('timed out')
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  await lib.whenIdle()
+}
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'mimo-lib-'))
+  mkdirSync(join(dir, 'a', 'sub'), { recursive: true })
+  cpSync(FIXTURES, join(dir, 'a', 'sub'), { recursive: true })
+  lib = new Library(new LibraryDb(':memory:'), { watchDelayMs: 100 })
+})
+
+afterEach(() => {
+  lib.close()
+  lib.db.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+describe('Library', () => {
+  it('imports a folder and reports progress through to done', async () => {
+    const events: ScanProgress[] = []
+    lib.on('progress', (p) => events.push(p))
+    await lib.addFolder(join(dir, 'a'))
+    await lib.whenIdle()
+    expect(total()).toBe(12)
+    expect(events[0].phase).toBe('discovering')
+    expect(events.find((e) => e.phase === 'done')).toMatchObject({ done: 12, total: 12, added: 12 })
+  })
+
+  it('does not rescan when files are only read (e.g. last-access time updates)', async () => {
+    await lib.addFolder(join(dir, 'a'))
+    await lib.whenIdle()
+    const scans: ScanProgress[] = []
+    lib.on('progress', (p) => p.phase === 'discovering' && scans.push(p))
+    // Touch the access time only: size and modified time stay the same.
+    const file = join(dir, 'a', 'sub', 'photo-full.jpg')
+    const { mtime } = statSync(file)
+    utimesSync(file, new Date(), mtime)
+    await new Promise((r) => setTimeout(r, 400))
+    await lib.whenIdle()
+    expect(scans).toEqual([])
+  })
+
+  it('picks up a folder of photos copied in while running', async () => {
+    await lib.addFolder(join(dir, 'a'))
+    await lib.whenIdle()
+    cpSync(FIXTURES, join(dir, 'a', 'copied'), { recursive: true })
+    await until(() => total() === 24)
+  })
+
+  it('does not list files twice when a parent or sub-folder is added', async () => {
+    await lib.addFolder(join(dir, 'a', 'sub'))
+    await lib.addFolder(join(dir, 'a'))
+    await lib.addFolder(join(dir, 'a', 'sub'))
+    await lib.whenIdle()
+    expect(lib.folders().map((f) => f.path)).toEqual([join(dir, 'a')])
+    expect(total()).toBe(12)
+  })
+
+  it('watches folders for new and deleted files', async () => {
+    await lib.addFolder(join(dir, 'a'))
+    await lib.whenIdle()
+    cpSync(join(FIXTURES, 'photo-full.jpg'), join(dir, 'a', 'new.jpg'))
+    await until(() => total() === 13)
+    unlinkSync(join(dir, 'a', 'new.jpg'))
+    await until(() => total() === 12)
+  })
+
+  it('removing a folder removes its items but not the files', async () => {
+    const f = await lib.addFolder(join(dir, 'a'))
+    await lib.whenIdle()
+    lib.removeFolder(f.id)
+    expect(total()).toBe(0)
+    expect(lib.folders()).toEqual([])
+  })
+
+  it('rejects paths that are not folders', async () => {
+    await expect(lib.addFolder(join(dir, 'a', 'sub', 'photo-full.jpg'))).rejects.toThrow('Not a folder')
+    await expect(lib.addFolder(join(dir, 'missing'))).rejects.toThrow()
+  })
+})
