@@ -1,43 +1,120 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { LibraryFilter } from '@shared/library'
 import type { LibraryState } from './useLibrary'
-import { useState } from 'react'
 import { PhotoGrid } from './PhotoGrid'
 import { Viewer } from './Viewer'
+import { SelectionBar } from './SelectionBar'
+import type { PromptRequest } from './Prompt'
+import type { View } from './App'
+import { EMPTY_SELECTION, clickTile, pruneSelection, type SelectionState } from './selection'
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
 
-export function LibraryView({ lib }: { lib: LibraryState }) {
+interface Props {
+  lib: LibraryState
+  filter: LibraryFilter
+  onPrompt: (p: PromptRequest) => void
+  onNavigate: (v: View) => void
+}
+
+export function LibraryView({ lib, filter, onPrompt, onNavigate }: Props) {
   const { stats, progress, loaded, timeline } = lib
   const total = stats.photos + stats.videos
   const [open, setOpen] = useState<number | null>(null)
+  const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION)
+  const ids = timeline.map((t) => t[0])
+  const album = filter.type === 'album' ? lib.albums.find((a) => a.id === filter.id) : undefined
+  const tag = filter.type === 'tag' ? lib.tags.find((t) => t.id === filter.id) : undefined
+
+  // Keep the selection in step with what is on screen.
+  useEffect(() => setSelection((s) => pruneSelection(s, ids)), [timeline])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (open !== null || document.querySelector('[data-testid="prompt"]')) return
+      if (e.key === 'Escape') setSelection(EMPTY_SELECTION)
+      if (e.key === 'a' && (e.ctrlKey || e.metaKey) && !(e.target instanceof HTMLInputElement)) {
+        e.preventDefault()
+        setSelection({ selected: new Set(ids), anchor: ids[0] ?? null })
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  const onTile = useCallback(
+    (index: number, mods: { ctrl: boolean; shift: boolean; checkbox?: boolean }) => {
+      const r = clickTile(selection, ids, index, mods)
+      if ('open' in r) setOpen(r.open)
+      else setSelection(r.selection)
+    },
+    [selection, ids]
+  )
+
+  const title = filter.type === 'favorites' ? 'Favorites' : filter.type === 'album' ? album?.name ?? 'Album' : filter.type === 'tag' ? `# ${tag?.name ?? ''}` : 'Library'
+
+  const renameAlbum = () =>
+    album &&
+    onPrompt({
+      title: 'Rename album',
+      label: 'Album name',
+      initial: album.name,
+      confirm: 'Rename',
+      onSubmit: async (name) => ((await window.mimo.albums.rename(album.id, name)) ? null : 'That name is empty or already used by another album.')
+    })
+  const deleteAlbum = async () => {
+    if (!album) return
+    // Albums only hold references: deleting one never deletes photos.
+    await window.mimo.albums.delete(album.id)
+    onNavigate({ type: 'all' })
+  }
+
+  if (!loaded) return null
+  if (filter.type === 'all' && total === 0 && !progress) {
+    return (
+      <section className="library">
+        <div className="empty" data-testid="library-empty">
+          <h1>Your library is empty</h1>
+          <p>Import a folder of photos and videos to get started. Your files stay where they are.</p>
+          <button className="primary" onClick={lib.addFolder} data-testid="import-folder">Import folder…</button>
+        </div>
+      </section>
+    )
+  }
 
   return (
     <section className="library">
       {progress && <ScanBar lib={lib} />}
-      {!loaded ? null : total === 0 && !progress ? (
-        <div className="empty" data-testid="library-empty">
-          <h1>Your library is empty</h1>
-          <p>Import a folder of photos and videos to get started. Your files stay where they are.</p>
-          <button className="primary" onClick={lib.addFolder} data-testid="import-folder">
-            Import folder…
-          </button>
+      <header className="library-header">
+        <h1 data-testid="view-title">{title}</h1>
+        <span className="muted" data-testid="library-count" data-total={filter.type === 'all' ? total : timeline.length}>
+          {filter.type === 'all' ? `${plural(stats.photos, 'photo')} · ${plural(stats.videos, 'video')}` : plural(timeline.length, 'item')}
+        </span>
+        <div className="header-actions">
+          {album && (
+            <>
+              <button onClick={renameAlbum} data-testid="album-rename">Rename</button>
+              <button onClick={deleteAlbum} title="Removes the album only; photos stay in your library" data-testid="album-delete">Delete album</button>
+            </>
+          )}
+          {filter.type === 'all' && <button onClick={lib.addFolder} data-testid="import-folder">Import folder…</button>}
+        </div>
+      </header>
+      {selection.selected.size > 0 && (
+        <SelectionBar lib={lib} filter={filter} ids={[...selection.selected]} onPrompt={onPrompt} onClear={() => setSelection(EMPTY_SELECTION)} />
+      )}
+      {timeline.length === 0 ? (
+        <div className="empty" data-testid="view-empty">
+          <p>
+            {filter.type === 'favorites' ? 'No favorites yet. Select photos and press ♥, or press F in the viewer.'
+              : filter.type === 'album' ? 'This album is empty. Select photos in your library and choose “Add to album”.'
+              : 'Nothing here.'}
+          </p>
         </div>
       ) : (
-        <>
-          <header className="library-header">
-            <h1>Library</h1>
-            <span className="muted" data-testid="library-count" data-total={total}>
-              {plural(stats.photos, 'photo')} · {plural(stats.videos, 'video')}
-            </span>
-            <button onClick={lib.addFolder} data-testid="import-folder">
-              Import folder…
-            </button>
-          </header>
-          <PhotoGrid items={timeline} onOpen={setOpen} />
-          {open !== null && timeline[open] && (
-            <Viewer items={timeline} index={open} onIndex={setOpen} onClose={() => setOpen(null)} />
-          )}
-        </>
+        <PhotoGrid items={timeline} selected={selection.selected} onTile={onTile} />
       )}
+      {open !== null && timeline[open] && <Viewer items={timeline} index={open} onIndex={setOpen} onClose={() => setOpen(null)} />}
     </section>
   )
 }
@@ -47,13 +124,9 @@ function ScanBar({ lib }: { lib: LibraryState }) {
   const pct = p.total ? Math.round((p.done / p.total) * 100) : 0
   return (
     <div className="scanbar" role="status" data-testid="scan-progress">
-      <span>
-        {p.phase === 'discovering' ? 'Looking for photos and videos…' : `Reading ${p.done.toLocaleString()} of ${p.total.toLocaleString()}`}
-      </span>
+      <span>{p.phase === 'discovering' ? 'Looking for photos and videos…' : `Reading ${p.done.toLocaleString()} of ${p.total.toLocaleString()}`}</span>
       <progress max={100} value={p.phase === 'discovering' ? undefined : pct} />
-      <button onClick={() => lib.cancel()} data-testid="scan-cancel">
-        Cancel
-      </button>
+      <button onClick={() => lib.cancel()} data-testid="scan-cancel">Cancel</button>
     </div>
   )
 }

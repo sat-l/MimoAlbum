@@ -131,6 +131,16 @@ describe('scanFolder', () => {
     expect(resumed.added).toBe(MEDIA_COUNT - 3)
   })
 
+  it('keeps the library intact when the folder is unavailable (e.g. unplugged drive)', async () => {
+    await scanFolder(db, folderId, join(dir, 'photos'))
+    renameSync(join(dir, 'photos'), join(dir, 'unplugged'))
+    await expect(scanFolder(db, folderId, join(dir, 'photos'))).rejects.toThrow(/not available/)
+    expect(db.stats().photos + db.stats().videos).toBe(MEDIA_COUNT)
+    // Plugged back in: nothing to redo.
+    renameSync(join(dir, 'unplugged'), join(dir, 'photos'))
+    expect(await scanFolder(db, folderId, join(dir, 'photos'))).toMatchObject({ added: 0, removed: 0, unchanged: MEDIA_COUNT })
+  })
+
   it('orders items newest first by capture time', async () => {
     await scanFolder(db, folderId, join(dir, 'photos'))
     const keys = db.listMedia(0, 100).map((m) => captureSortKey(m.capturedAt, /[Z+-]\d{0,2}:?\d{0,2}$/.test(m.capturedAt)))

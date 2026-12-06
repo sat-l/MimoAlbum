@@ -7,7 +7,9 @@ import { GAP, buildLayout, formatDuration, monthLabel, rowAt, visibleRows } from
  * Virtualized grid grouped by month: only rows near the viewport exist in the DOM,
  * so it stays smooth with 50,000+ items.
  */
-export function PhotoGrid({ items, onOpen }: { items: TimelineEntry[]; onOpen: (index: number) => void }) {
+type TileClick = (index: number, mods: { ctrl: boolean; shift: boolean; checkbox?: boolean }) => void
+
+export function PhotoGrid({ items, selected, onTile }: { items: TimelineEntry[]; selected: Set<number>; onTile: TileClick }) {
   const scroller = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [scrollTop, setScrollTop] = useState(0)
@@ -37,7 +39,7 @@ export function PhotoGrid({ items, onOpen }: { items: TimelineEntry[]; onOpen: (
   }, [rows.length, size.width])
 
   return (
-    <div className="grid-wrap">
+    <div className={`grid-wrap ${selected.size ? 'selecting' : ''}`}>
       {current && scrollTop > 0 && (
         <div className="grid-sticky" data-testid="grid-sticky-month">{monthLabel(current.month)}</div>
       )}
@@ -57,7 +59,7 @@ export function PhotoGrid({ items, onOpen }: { items: TimelineEntry[]; onOpen: (
             ) : (
               <div key={`r${row.start}`} className="grid-row" style={{ top: row.top, height: layout.tile, gap: GAP }}>
                 {items.slice(row.start, row.end).map((it, i) => (
-                  <Tile key={it[0]} item={it} size={layout.tile} index={row.start + i} onOpen={onOpen} />
+                  <Tile key={it[0]} item={it} size={layout.tile} index={row.start + i} selected={selected.has(it[0])} onTile={onTile} />
                 ))}
               </div>
             )
@@ -72,23 +74,39 @@ interface TileProps {
   item: TimelineEntry
   size: number
   index: number
-  onOpen: (index: number) => void
+  selected: boolean
+  onTile: TileClick
 }
 
-const Tile = memo(function Tile({ item, size, index, onOpen }: TileProps) {
-  const [id, kind, , duration] = item
+const Tile = memo(function Tile({ item, size, index, selected, onTile }: TileProps) {
+  const [id, kind, , duration, favorite] = item
   const [failed, setFailed] = useState(false)
   return (
     <button
-      className={`tile ${failed ? 'tile-failed' : ''}`}
+      className={`tile ${failed ? 'tile-failed' : ''} ${selected ? 'selected' : ''}`}
       style={{ width: size, height: size }}
-      onClick={() => onOpen(index)}
+      onClick={(e) => onTile(index, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })}
+      aria-pressed={selected}
       aria-label={kind === 'v' ? 'Open video' : 'Open photo'}
       data-testid="grid-tile"
       data-id={id}
     >
       {!failed && <img src={thumbUrl(id)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />}
       {kind === 'v' && <span className="tile-duration">▶ {formatDuration(duration)}</span>}
+      {favorite === 1 && <span className="tile-fav" aria-label="Favorite">♥</span>}
+      <span
+        className="tile-check"
+        role="checkbox"
+        aria-checked={selected}
+        aria-label="Select"
+        onClick={(e) => {
+          e.stopPropagation()
+          onTile(index, { ctrl: false, shift: e.shiftKey, checkbox: true })
+        }}
+        data-testid="tile-check"
+      >
+        {selected ? '✓' : ''}
+      </span>
     </button>
   )
 })

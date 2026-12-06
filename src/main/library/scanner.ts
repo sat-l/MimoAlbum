@@ -1,4 +1,4 @@
-import { readdir, stat } from 'node:fs/promises'
+import { access, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { mediaKindFromPath, type MediaMetadata } from '@shared/media'
 import type { ScanProgress, ScanSummary } from '@shared/library'
@@ -117,6 +117,13 @@ export async function scanFolder(db: LibraryDb, folderId: number, root: string, 
     onProgress?.({ phase, done, total, added: s.added, updated: s.updated, removed: s.removed, moved: s.moved })
 
   const summary: ScanSummary = { added: 0, updated: 0, removed: 0, moved: 0, unchanged: 0 }
+  // An unplugged drive or offline share looks like an empty folder. Never treat that as
+  // "every file was deleted": keep the library (and its albums/tags) until it comes back.
+  try {
+    await access(root)
+  } catch {
+    throw new Error(`Folder not available: ${root}`)
+  }
   report('discovering', 0, 0, summary)
   const found = await findMediaFiles(root, signal)
   const plan = planScan(db.stamps(folderId), found)

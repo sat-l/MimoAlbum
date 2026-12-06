@@ -50,7 +50,35 @@ export interface ScanSummary {
  * Compact list of every item for the grid, newest first: [id, kind, month, durationSec].
  * kind is 'p' (photo) or 'v' (video); month is "YYYY-MM" in the photo's own local time.
  */
-export type TimelineEntry = [id: number, kind: 'p' | 'v', month: string, durationSec: number | null]
+export type TimelineEntry = [id: number, kind: 'p' | 'v', month: string, durationSec: number | null, favorite: 0 | 1]
+
+/** Which part of the library the grid shows. */
+export type LibraryFilter =
+  | { type: 'all' }
+  | { type: 'favorites' }
+  | { type: 'album'; id: number }
+  | { type: 'tag'; id: number }
+
+export interface Album {
+  id: number
+  name: string
+  count: number
+  /** Item shown as the album's cover (most recent), or null when empty. */
+  coverId: number | null
+}
+
+export interface Tag {
+  id: number
+  name: string
+  count: number
+}
+
+/** Album and tag names: trimmed, 1-100 characters. Returns the clean name or null if invalid. */
+export function cleanName(name: unknown, max = 100): string | null {
+  if (typeof name !== 'string') return null
+  const n = name.replace(/\s+/g, ' ').trim()
+  return n.length >= 1 && n.length <= max ? n : null
+}
 
 /** Everything the viewer's info panel shows about one item. */
 export interface MediaDetail {
@@ -68,4 +96,7 @@ export interface MediaDetail {
   gps: { lat: number; lon: number; alt: number | null } | null
   durationSec: number | null
   size: number
+  favorite: boolean
+  tags: Tag[]
+  albums: { id: number; name: string }[]
 }
