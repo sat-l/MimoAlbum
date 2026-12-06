@@ -3,7 +3,8 @@ import { resolve } from 'node:path'
 
 export function launchApp(userData: string, env: Record<string, string> = {}): Promise<ElectronApplication> {
   return electron.launch({
-    args: [resolve('out/main/index.js'), ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
+    // Launch the app folder (like the installed app), so package.json supplies the name and version.
+    args: [resolve('.'), ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
     env: { ...process.env, MIMO_USER_DATA_DIR: userData, MIMO_DISABLE_UPDATES: '1', NODE_OPTIONS: '', ...env }
   })
 }

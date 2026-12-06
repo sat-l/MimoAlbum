@@ -10,7 +10,7 @@ edited videos. There is **no backend in v0.x**: user media never leaves the mach
 - `src/renderer/`: React UI. No Node access; everything goes through `window.mimo`.
 - `src/shared/`: pure TypeScript logic shared by both sides. **Put testable logic here.**
 - `src/main/library/`: media metadata (exifr for EXIF, bundled ffprobe for video), SQLite library, folder scanning/watching.
-- `src/main/thumbs/`: thumbnails (sharp; HEIC via heic-decode in a worker thread; video frames via bundled ffmpeg), served to the UI as `mimo-thumb://item/<id>`.
+- `src/main/thumbs/`: thumbnails (sharp; HEIC via heic-decode in a worker thread; video frames via bundled ffmpeg), served to the UI as `mimo-thumb://item/<id>`. Full-size media (with Range support for video seeking) is served as `mimo-media://item/<id>`; both only serve library items by id.
 - Native/binary deps must be listed under `asarUnpack` in `electron-builder.yml`.
 - `tests/unit/`: Vitest, for pure logic. `tests/e2e/`: Playwright driving the real Electron app.
 - `tests/fixtures/media/`: tiny generated test media + `expected.json`. Regenerate with

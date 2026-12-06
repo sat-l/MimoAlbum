@@ -51,3 +51,21 @@ export interface ScanSummary {
  * kind is 'p' (photo) or 'v' (video); month is "YYYY-MM" in the photo's own local time.
  */
 export type TimelineEntry = [id: number, kind: 'p' | 'v', month: string, durationSec: number | null]
+
+/** Everything the viewer's info panel shows about one item. */
+export interface MediaDetail {
+  id: number
+  name: string
+  folder: string
+  kind: MediaKind
+  width: number | null
+  height: number | null
+  capturedAt: string
+  capturedAtSource: 'exif' | 'video' | 'file'
+  hasTimeZone: boolean
+  make: string | null
+  model: string | null
+  gps: { lat: number; lon: number; alt: number | null } | null
+  durationSec: number | null
+  size: number
+}

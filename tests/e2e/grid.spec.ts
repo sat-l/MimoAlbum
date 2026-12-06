@@ -45,11 +45,12 @@ test('shows imported photos and videos as thumbnails grouped by month', async ()
       }))
     )
     for (const t of tiles) seen.set(t.id, { loaded: t.loaded || !!seen.get(t.id)?.loaded, failed: t.failed, video: t.video })
-    const atEnd = await grid.evaluate((el) => {
-      el.scrollBy(0, el.clientHeight)
-      return el.scrollTop + el.clientHeight >= el.scrollHeight - 1
-    })
-    if (atEnd && step > 0) break
+    // Stop once the tiles at the very bottom have been collected; otherwise scroll a screen
+    // and wait for the grid to render the new rows before collecting again.
+    const atEnd = await grid.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1)
+    if (atEnd) break
+    await grid.evaluate((el) => el.scrollBy(0, el.clientHeight))
+    await win.evaluate(() => new Promise((r) => (globalThis as unknown as { requestAnimationFrame: (cb: () => void) => void }).requestAnimationFrame(() => setTimeout(r, 50))))
   }
   const all = [...seen.values()]
   expect(all).toHaveLength(12)

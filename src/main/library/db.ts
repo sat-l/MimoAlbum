@@ -2,7 +2,8 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { MediaMetadata } from '@shared/media'
-import type { LibraryFolder, LibraryStats, MediaSummary, TimelineEntry } from '@shared/library'
+import type { LibraryFolder, LibraryStats, MediaDetail, MediaSummary, TimelineEntry } from '@shared/library'
+import { basename, dirname as parentDir } from 'node:path'
 import type { ThumbSource } from '../thumbs/thumbnailer'
 
 const SCHEMA_VERSION = 1
@@ -176,6 +177,27 @@ export class LibraryDb {
       `SELECT id, kind, substr(captured_at, 1, 7) AS month, duration_sec FROM media ORDER BY sort_key DESC, id DESC`
     ).all() as { id: number; kind: string; month: string; duration_sec: number | null }[]
     return rows.map((r) => [r.id, r.kind === 'video' ? 'v' : 'p', r.month, r.duration_sec])
+  }
+
+  detail(id: number): MediaDetail | null {
+    const r = this.stmt(
+      `SELECT id, path, kind, width, height, captured_at, captured_at_source, has_time_zone, make, model,
+              lat, lon, alt, duration_sec, size FROM media WHERE id = ?`
+    ).get(id) as
+      | {
+          id: number; path: string; kind: 'photo' | 'video'; width: number | null; height: number | null
+          captured_at: string; captured_at_source: 'exif' | 'video' | 'file'; has_time_zone: number
+          make: string | null; model: string | null; lat: number | null; lon: number | null; alt: number | null
+          duration_sec: number | null; size: number
+        }
+      | undefined
+    if (!r) return null
+    return {
+      id: r.id, name: basename(r.path), folder: parentDir(r.path), kind: r.kind, width: r.width, height: r.height,
+      capturedAt: r.captured_at, capturedAtSource: r.captured_at_source, hasTimeZone: !!r.has_time_zone,
+      make: r.make, model: r.model, gps: r.lat !== null && r.lon !== null ? { lat: r.lat, lon: r.lon, alt: r.alt } : null,
+      durationSec: r.duration_sec, size: r.size
+    }
   }
 
   thumbSource(id: number): ThumbSource | null {
