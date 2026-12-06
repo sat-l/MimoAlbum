@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest a new feature or improvement
+labels: [type:feature, status:needs-triage]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should it work?
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Filled in during triage if left blank.
+      placeholder: "- [ ] ..."

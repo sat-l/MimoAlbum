@@ -1,0 +1,63 @@
+name: Release
+
+# Push a tag to release:
+#   v0.1.0-beta.1  -> pre-release (beta channel users get it)
+#   v0.1.0         -> stable release (waits for approval on the "production" environment)
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    environment: ${{ contains(github.ref_name, '-') && 'beta' || 'production' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Set version from tag
+        shell: bash
+        run: npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright test --trace off
+      - name: Build installer and publish to GitHub Releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then TYPE=prerelease; else TYPE=release; fi
+          npx electron-builder --win --publish always -c.publish.releaseType=$TYPE
+
+  smoke-test:
+    name: Install and launch released build
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - name: Download installer from the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -p '*.exe' -D installer
+      - name: Silent install
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem installer\*.exe | Select-Object -First 1
+          Start-Process $exe.FullName -ArgumentList '/S' -Wait
+      - name: Launch and check it stays up
+        shell: pwsh
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\MimoAlbum\MimoAlbum.exe"
+          if (!(Test-Path $app)) { throw "MimoAlbum.exe not found after install" }
+          $env:MIMO_DISABLE_UPDATES = '1'
+          $p = Start-Process $app -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { throw "MimoAlbum exited early with code $($p.ExitCode)" }
+          Stop-Process -Id $p.Id -Force
+          Write-Host "Smoke test passed"

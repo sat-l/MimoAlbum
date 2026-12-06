@@ -1,0 +1,31 @@
+name: Bug report
+description: Something is broken or behaves unexpectedly
+labels: [type:bug, status:needs-triage]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. ...\n2. ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+  - type: input
+    id: version
+    attributes:
+      label: MimoAlbum version
+      description: Shown at the bottom of the sidebar.
+  - type: dropdown
+    id: channel
+    attributes:
+      label: Update channel
+      options: [Stable, Beta]
