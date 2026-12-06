@@ -117,6 +117,13 @@ export class LibraryDb {
     }[]).map((r) => ({ id: r.id, path: r.path, size: r.size, mtimeMs: r.mtime_ms }))
   }
 
+  stampByPath(path: string): FileStamp | null {
+    const r = this.stmt('SELECT id, path, size, mtime_ms FROM media WHERE path = ?').get(path) as
+      | { id: number; path: string; size: number; mtime_ms: number }
+      | undefined
+    return r ? { id: r.id, path: r.path, size: r.size, mtimeMs: r.mtime_ms } : null
+  }
+
   upsertMedia(folderId: number, path: string, size: number, mtimeMs: number, m: MediaMetadata) {
     this.stmt(
       `INSERT INTO media (folder_id, path, size, mtime_ms, kind, width, height, orientation, captured_at,

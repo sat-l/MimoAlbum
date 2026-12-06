@@ -1,6 +1,7 @@
 import { watch, type FSWatcher } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
+import { mediaKindFromPath } from '@shared/media'
 import { EventEmitter } from 'node:events'
 import type { LibraryFolder, ScanProgress } from '@shared/library'
 import type { MediaMetadata } from '@shared/media'
@@ -25,6 +26,8 @@ export interface LibraryOptions {
 export class Library extends EventEmitter<LibraryEvents> {
   private watchers = new Map<number, FSWatcher>()
   private timers = new Map<number, NodeJS.Timeout>()
+  /** Watcher events since the last check, per folder: name -> saw a create/delete/rename. Null = unknown, rescan. */
+  private pending = new Map<number, Map<string, boolean> | null>()
   private queue: number[] = []
   private running: { folderId: number; abort: AbortController } | null = null
   private idle: Promise<void> = Promise.resolve()
@@ -133,7 +136,7 @@ export class Library extends EventEmitter<LibraryEvents> {
   private watchFolder(folder: LibraryFolder) {
     if (this.watchers.has(folder.id)) return
     try {
-      const w = watch(folder.path, { recursive: true }, () => this.scheduleRescan(folder.id))
+      const w = watch(folder.path, { recursive: true }, (event, name) => this.onWatchEvent(folder.id, event, name))
       w.on('error', () => this.unwatch(folder.id)) // e.g. the folder or drive went away
       this.watchers.set(folder.id, w)
     } catch {
@@ -141,9 +144,43 @@ export class Library extends EventEmitter<LibraryEvents> {
     }
   }
 
-  private scheduleRescan(id: number) {
+  private onWatchEvent(id: number, event: string, name: string | Buffer | null) {
+    const names = this.pending.has(id) ? this.pending.get(id)! : new Map<string, boolean>()
+    if (names === null || !name) this.pending.set(id, null)
+    else {
+      const key = name.toString()
+      this.pending.set(id, names.set(key, names.get(key) || event === 'rename'))
+    }
     clearTimeout(this.timers.get(id))
-    this.timers.set(id, setTimeout(() => this.enqueue(id), this.opts.watchDelayMs ?? 1500))
+    this.timers.set(id, setTimeout(() => this.checkPending(id), this.opts.watchDelayMs ?? 1500))
+  }
+
+  /**
+   * Rescans only when something relevant changed. Reading files can itself raise watch events
+   * (Windows updates "last access" times), which must not trigger endless rescans.
+   */
+  private async checkPending(id: number) {
+    const names = this.pending.get(id)
+    this.pending.delete(id)
+    const folder = this.db.listFolders().find((f) => f.id === id)
+    if (!folder || names === undefined) return
+    if (names === null || (await Promise.all([...names].map(([n, renamed]) => this.isRelevant(join(folder.path, n), renamed)))).some(Boolean)) {
+      this.enqueue(id)
+    }
+  }
+
+  private async isRelevant(path: string, createdOrRenamed: boolean): Promise<boolean> {
+    let s
+    try {
+      s = await stat(path)
+    } catch {
+      return true // deleted or renamed away
+    }
+    // Folder contents report their own events; only a new or renamed folder needs a rescan.
+    if (s.isDirectory()) return createdOrRenamed
+    if (!mediaKindFromPath(path)) return false
+    const known = this.db.stampByPath(path)
+    return !known || known.size !== s.size || Math.round(known.mtimeMs) !== Math.round(s.mtimeMs)
   }
 
   private unwatch(id: number) {
@@ -151,6 +188,7 @@ export class Library extends EventEmitter<LibraryEvents> {
     this.watchers.delete(id)
     clearTimeout(this.timers.get(id))
     this.timers.delete(id)
+    this.pending.delete(id)
   }
 }
 

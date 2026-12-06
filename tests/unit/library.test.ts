@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, mkdtempSync, rmSync, unlinkSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, rmSync, statSync, unlinkSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -42,7 +42,28 @@ describe('Library', () => {
     await lib.whenIdle()
     expect(total()).toBe(12)
     expect(events[0].phase).toBe('discovering')
-    expect(events.at(-1)).toMatchObject({ phase: 'done', done: 12, total: 12, added: 12 })
+    expect(events.find((e) => e.phase === 'done')).toMatchObject({ done: 12, total: 12, added: 12 })
+  })
+
+  it('does not rescan when files are only read (e.g. last-access time updates)', async () => {
+    await lib.addFolder(join(dir, 'a'))
+    await lib.whenIdle()
+    const scans: ScanProgress[] = []
+    lib.on('progress', (p) => p.phase === 'discovering' && scans.push(p))
+    // Touch the access time only: size and modified time stay the same.
+    const file = join(dir, 'a', 'sub', 'photo-full.jpg')
+    const { mtime } = statSync(file)
+    utimesSync(file, new Date(), mtime)
+    await new Promise((r) => setTimeout(r, 400))
+    await lib.whenIdle()
+    expect(scans).toEqual([])
+  })
+
+  it('picks up a folder of photos copied in while running', async () => {
+    await lib.addFolder(join(dir, 'a'))
+    await lib.whenIdle()
+    cpSync(FIXTURES, join(dir, 'a', 'copied'), { recursive: true })
+    await until(() => total() === 24)
   })
 
   it('does not list files twice when a parent or sub-folder is added', async () => {
