@@ -1,0 +1,55 @@
+import { useEffect, useState } from 'react'
+import { applySettingsPatch, type Settings } from '@shared/settings'
+
+export function SettingsPanel() {
+  const [settings, setSettings] = useState<Settings | null>(null)
+
+  useEffect(() => {
+    window.mimo.getSettings().then(setSettings)
+  }, [])
+
+  if (!settings) return null
+  // Update the UI right away, then adopt whatever the main process actually saved.
+  const update = async (patch: unknown) => {
+    setSettings((s) => (s ? applySettingsPatch(s, patch) : s))
+    setSettings(await window.mimo.updateSettings(patch))
+  }
+
+  return (
+    <section className="settings" data-testid="settings">
+      <h1>Settings</h1>
+      <h2>Privacy</h2>
+      <p className="hint">Your photos never leave this computer. These reports contain no file names, paths or images.</p>
+      <label>
+        <input
+          type="checkbox"
+          data-testid="opt-usage"
+          checked={settings.telemetry.usage}
+          onChange={(e) => update({ telemetry: { usage: e.target.checked } })}
+        />
+        Share anonymous usage statistics
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          data-testid="opt-crash"
+          checked={settings.telemetry.crashReports}
+          onChange={(e) => update({ telemetry: { crashReports: e.target.checked } })}
+        />
+        Send crash reports
+      </label>
+      <h2>Updates</h2>
+      <label>
+        Update channel{' '}
+        <select
+          data-testid="update-channel"
+          value={settings.updates.channel}
+          onChange={(e) => update({ updates: { channel: e.target.value } })}
+        >
+          <option value="stable">Stable</option>
+          <option value="beta">Beta (early features)</option>
+        </select>
+      </label>
+    </section>
+  )
+}

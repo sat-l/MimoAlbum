@@ -1,0 +1,26 @@
+appId: com.mimoalbum.app
+productName: MimoAlbum
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+asarUnpack: []
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: MimoAlbum-Setup-${version}.${ext}
+  # Code signing: add Azure Trusted Signing here before the first public release (see ROADMAP.md).
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+publish:
+  provider: github
+  owner: sat-l
+  repo: MimoAlbum
+  releaseType: draft

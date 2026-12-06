@@ -1,0 +1,42 @@
+# MimoAlbum: working agreement for Claude
+
+MimoAlbum is a local-first **Windows** desktop app (Electron + TypeScript + React) for organizing
+photos and videos, searching them with on-device AI, making memories/slideshows, and auto-creating
+edited videos. There is **no backend in v0.x**: user media never leaves the machine.
+
+## Layout
+- `src/main/`: Electron main process (filesystem, FFmpeg, AI inference, settings, updates).
+- `src/preload/`: the only bridge to the UI. Exposes `window.mimo` (typed by `src/shared/ipc.ts`).
+- `src/renderer/`: React UI. No Node access; everything goes through `window.mimo`.
+- `src/shared/`: pure TypeScript logic shared by both sides. **Put testable logic here.**
+- `tests/unit/`: Vitest, for pure logic. `tests/e2e/`: Playwright driving the real Electron app.
+
+## Commands
+- `npm run check`: typecheck + lint + unit tests. Run before every commit.
+- `npm run build && xvfb-run -a npx playwright test --trace off`: e2e on Linux (in this container).
+- `npm run dev`: run the app with hot reload.
+- Windows installer and Windows e2e run in GitHub Actions (`.github/workflows/ci.yml`).
+
+## Rules
+- Security: keep `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`. Validate every
+  IPC input in the main process. Never load remote content into the app window.
+- Privacy: telemetry is opt-in (default off) and must go through `src/shared/telemetry.ts`, which
+  scrubs paths/file names. Never send media, thumbnails, file names, paths, faces or embeddings anywhere.
+- Every feature ships with tests: unit tests for logic, an e2e test for each user-visible flow
+  (use `data-testid` attributes). Bugs get a failing test first.
+- Heavy work (thumbnails, AI, video rendering) runs off the UI thread (worker/utility process) and
+  must be cancellable with progress reporting.
+- Keep it cross-platform-clean (`path.join`, no hard-coded `\\`) even though Windows is the only target.
+- Small PRs, one issue each. Branch `claude/<issue-number>-<slug>`. PR body links `Closes #N`.
+
+## Factory workflow (GitHub labels drive it)
+1. New issues arrive with `status:needs-triage`.
+2. Triage adds `type:*`, `area:*`, `priority:*`, acceptance criteria, a milestone, and sets
+   `status:needs-approval`.
+3. The owner approves by setting `status:ready`. **Only build issues labeled `status:ready`.**
+4. Development: `status:in-progress` -> PR -> CI green -> `status:in-review`.
+5. The owner merges. Releases: tag `vX.Y.Z-beta.N` for beta, `vX.Y.Z` for stable (needs approval).
+6. After a release: smoke test runs in CI; feedback and telemetry become new issues
+   (`source:telemetry` / `source:feedback`).
+
+Never merge PRs, push to `main`, or create release tags unless the owner explicitly asks.
