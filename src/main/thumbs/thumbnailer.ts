@@ -1,0 +1,160 @@
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdir, rename, stat, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import exifr from 'exifr'
+import sharp, { type Sharp } from 'sharp'
+import { extensionOf } from '@shared/media'
+import { decodeHeicInline, type HeicDecoder } from './heic'
+
+/** Longest side of a cached thumbnail: crisp for ~240 px tiles on high-DPI screens. */
+export const THUMB_SIZE = 480
+const RAW_EXTENSIONS = new Set(['dng', 'cr2', 'cr3', 'nef', 'nrw', 'arw', 'orf', 'rw2', 'raf', 'pef', 'srw'])
+const HEIC_EXTENSIONS = new Set(['heic', 'heif'])
+
+export interface ThumbSource {
+  id: number
+  path: string
+  kind: 'photo' | 'video'
+  size: number
+  mtimeMs: number
+  orientation: number
+  durationSec: number | null
+}
+
+export interface ThumbnailerOptions {
+  ffmpeg: string
+  decodeHeic?: HeicDecoder
+  /** How many thumbnails are generated at once. */
+  concurrency?: number
+}
+
+/** The ffmpeg binary bundled with the app (outside app.asar so it can run). */
+export function ffmpegPath(): string {
+  if (process.env.MIMO_FFMPEG_PATH) return process.env.MIMO_FFMPEG_PATH
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return (require('ffmpeg-static') as string).replace('app.asar', 'app.asar.unpacked')
+}
+
+/** EXIF orientation -> the rotate/flip sharp needs to show the image upright. */
+function applyOrientation(img: Sharp, orientation: number): Sharp {
+  switch (orientation) {
+    case 2: return img.flop()
+    case 3: return img.rotate(180)
+    case 4: return img.flip()
+    case 5: return img.rotate(90).flop()
+    case 6: return img.rotate(90)
+    case 7: return img.rotate(270).flop()
+    case 8: return img.rotate(270)
+    default: return img
+  }
+}
+
+const resize = (img: Sharp) =>
+  img.resize(THUMB_SIZE, THUMB_SIZE, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 72 }).toBuffer()
+
+/**
+ * Makes and caches small WebP thumbnails. Each one is generated once and reused until the
+ * original file changes. Requests are served newest-first, so what is on screen comes first.
+ */
+export class Thumbnailer {
+  private inflight = new Map<string, Promise<string | null>>()
+  private failed = new Set<string>()
+  private queue: (() => void)[] = []
+  private active = 0
+  private readonly decodeHeic: HeicDecoder
+  private readonly concurrency: number
+  generated = 0
+
+  constructor(private readonly cacheDir: string, private readonly opts: ThumbnailerOptions) {
+    this.decodeHeic = opts.decodeHeic ?? decodeHeicInline
+    this.concurrency = opts.concurrency ?? 3
+  }
+
+  /** Cache file for this version of the item. A changed original gets a new file name. */
+  cachePath(src: ThumbSource): string {
+    const hash = createHash('sha1').update(`${src.path}|${src.size}|${Math.round(src.mtimeMs)}|${src.orientation}`).digest('hex').slice(0, 12)
+    return join(this.cacheDir, (src.id % 256).toString(16).padStart(2, '0'), `${src.id}-${hash}.webp`)
+  }
+
+  /** Path to the thumbnail, generating it if needed. Null if the file cannot be read. */
+  async get(src: ThumbSource): Promise<string | null> {
+    const file = this.cachePath(src)
+    if (this.failed.has(file)) return null
+    try {
+      await stat(file)
+      return file
+    } catch {
+      // not cached yet
+    }
+    let job = this.inflight.get(file)
+    if (!job) {
+      job = this.schedule(() => this.generate(src, file)).finally(() => this.inflight.delete(file))
+      this.inflight.set(file, job)
+    }
+    return job
+  }
+
+  private schedule<T>(fn: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const run = () => {
+        this.active++
+        fn().then(resolve, reject).finally(() => {
+          this.active--
+          this.queue.pop()?.() // newest request first
+        })
+      }
+      if (this.active < this.concurrency) run()
+      else this.queue.push(run)
+    })
+  }
+
+  private async generate(src: ThumbSource, file: string): Promise<string | null> {
+    try {
+      const webp = await this.render(src)
+      await mkdir(join(file, '..'), { recursive: true })
+      const tmp = `${file}.${process.pid}.tmp`
+      await writeFile(tmp, webp)
+      await rename(tmp, file)
+      this.generated++
+      return file
+    } catch {
+      this.failed.add(file)
+      return null
+    }
+  }
+
+  private async render(src: ThumbSource): Promise<Buffer> {
+    if (src.kind === 'video') return resize(sharp(await this.videoFrame(src)))
+    const ext = extensionOf(src.path)
+    if (HEIC_EXTENSIONS.has(ext)) {
+      const raw = await this.decodeHeic(src.path)
+      return resize(applyOrientation(sharp(raw.data, { raw: { width: raw.width, height: raw.height, channels: 4 } }), src.orientation))
+    }
+    if (RAW_EXTENSIONS.has(ext)) {
+      // Use the preview JPEG the camera embedded; it does not carry the orientation itself.
+      const preview = await exifr.thumbnail(src.path)
+      if (!preview) throw new Error('no embedded preview')
+      return resize(applyOrientation(sharp(Buffer.from(preview)), src.orientation))
+    }
+    // sharp reads EXIF orientation itself when rotate() is called without an angle.
+    return resize(sharp(src.path, { failOn: 'none', animated: false }).rotate())
+  }
+
+  /** One frame, about 10% in (at most 1 s), already rotated by ffmpeg. */
+  private videoFrame(src: ThumbSource): Promise<Buffer> {
+    const at = Math.min(1, (src.durationSec ?? 0) * 0.1)
+    const args = [
+      '-v', 'error', '-ss', at.toFixed(2), '-i', src.path, '-frames:v', '1',
+      '-vf', `scale='min(${THUMB_SIZE},iw)':'min(${THUMB_SIZE},ih)':force_original_aspect_ratio=decrease`,
+      '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'
+    ]
+    return new Promise((resolve, reject) => {
+      execFile(this.opts.ffmpeg, args, { encoding: 'buffer', maxBuffer: 16 * 1024 * 1024, timeout: 20_000, windowsHide: true }, (err, stdout) => {
+        if (err) reject(err)
+        else if (!stdout.length) reject(new Error('no frame'))
+        else resolve(stdout)
+      })
+    })
+  }
+}

@@ -1,9 +1,10 @@
 import type { LibraryState } from './useLibrary'
+import { PhotoGrid } from './PhotoGrid'
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
 
 export function LibraryView({ lib }: { lib: LibraryState }) {
-  const { stats, progress, loaded } = lib
+  const { stats, progress, loaded, timeline } = lib
   const total = stats.photos + stats.videos
 
   return (
@@ -28,7 +29,7 @@ export function LibraryView({ lib }: { lib: LibraryState }) {
               Import folder…
             </button>
           </header>
-          <p className="muted">The photo grid arrives with the next update.</p>
+          <PhotoGrid items={timeline} />
         </>
       )}
     </section>

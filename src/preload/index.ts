@@ -18,6 +18,7 @@ const api: MimoApi = {
     removeFolder: (id) => ipcRenderer.invoke(IPC.libraryRemoveFolder, id),
     stats: () => ipcRenderer.invoke(IPC.libraryStats),
     list: (offset, limit) => ipcRenderer.invoke(IPC.libraryList, offset, limit),
+    timeline: () => ipcRenderer.invoke(IPC.libraryTimeline),
     cancelScan: () => ipcRenderer.invoke(IPC.libraryCancel),
     rescan: () => ipcRenderer.invoke(IPC.libraryRescan),
     onProgress: (cb) => subscribe(IPC.libraryProgress, cb),

@@ -45,3 +45,9 @@ export interface ScanSummary {
   moved: number
   unchanged: number
 }
+
+/**
+ * Compact list of every item for the grid, newest first: [id, kind, month, durationSec].
+ * kind is 'p' (photo) or 'v' (video); month is "YYYY-MM" in the photo's own local time.
+ */
+export type TimelineEntry = [id: number, kind: 'p' | 'v', month: string, durationSec: number | null]

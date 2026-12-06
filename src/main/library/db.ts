@@ -2,7 +2,8 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { MediaMetadata } from '@shared/media'
-import type { LibraryFolder, LibraryStats, MediaSummary } from '@shared/library'
+import type { LibraryFolder, LibraryStats, MediaSummary, TimelineEntry } from '@shared/library'
+import type { ThumbSource } from '../thumbs/thumbnailer'
 
 const SCHEMA_VERSION = 1
 
@@ -167,6 +168,23 @@ export class LibraryDb {
     ).all(limit, offset) as { id: number; path: string; kind: 'photo' | 'video'; captured_at: string; width: number | null; height: number | null }[]).map(
       (r) => ({ id: r.id, path: r.path, kind: r.kind, capturedAt: r.captured_at, width: r.width, height: r.height })
     )
+  }
+
+  /** Everything the grid needs, in display order. About 30 bytes per item. */
+  timeline(): TimelineEntry[] {
+    const rows = this.stmt(
+      `SELECT id, kind, substr(captured_at, 1, 7) AS month, duration_sec FROM media ORDER BY sort_key DESC, id DESC`
+    ).all() as { id: number; kind: string; month: string; duration_sec: number | null }[]
+    return rows.map((r) => [r.id, r.kind === 'video' ? 'v' : 'p', r.month, r.duration_sec])
+  }
+
+  thumbSource(id: number): ThumbSource | null {
+    const r = this.stmt('SELECT id, path, kind, size, mtime_ms, orientation, duration_sec FROM media WHERE id = ?').get(id) as
+      | { id: number; path: string; kind: 'photo' | 'video'; size: number; mtime_ms: number; orientation: number; duration_sec: number | null }
+      | undefined
+    return r
+      ? { id: r.id, path: r.path, kind: r.kind, size: r.size, mtimeMs: r.mtime_ms, orientation: r.orientation, durationSec: r.duration_sec }
+      : null
   }
 
   close() {
