@@ -1,0 +1,104 @@
+{
+  "broken-exif.jpg": {
+    "capturedAtSource": "file",
+    "height": 48,
+    "kind": "photo",
+    "width": 64
+  },
+  "corrupt.jpg": {
+    "capturedAtSource": "file",
+    "hasErrors": true,
+    "kind": "photo"
+  },
+  "empty.jpg": {
+    "capturedAtSource": "file",
+    "hasErrors": true,
+    "kind": "photo"
+  },
+  "photo-bad-date.jpg": {
+    "capturedAt": "2021-01-02T03:04:05.000",
+    "capturedAtSource": "exif",
+    "height": 48,
+    "kind": "photo",
+    "make": "Nikon",
+    "orientation": 1,
+    "width": 64
+  },
+  "photo-exif.png": {
+    "capturedAt": "2020-05-06T07:08:09.000",
+    "capturedAtSource": "exif",
+    "height": 48,
+    "kind": "photo",
+    "orientation": 1,
+    "width": 64
+  },
+  "photo-exif.webp": {
+    "capturedAt": "2019-12-31T23:59:59.000-03:00",
+    "capturedAtSource": "exif",
+    "height": 48,
+    "kind": "photo",
+    "lat": -22.9519,
+    "lon": -43.2105,
+    "orientation": 1,
+    "width": 64
+  },
+  "photo-full.jpg": {
+    "alt": 35,
+    "capturedAt": "2023-07-14T18:32:05.000+02:00",
+    "capturedAtSource": "exif",
+    "height": 64,
+    "kind": "photo",
+    "lat": 48.8584,
+    "lon": 2.2945,
+    "make": "Canon",
+    "model": "EOS R6",
+    "orientation": 6,
+    "width": 48
+  },
+  "photo-no-exif.jpg": {
+    "capturedAtSource": "file",
+    "height": 48,
+    "kind": "photo",
+    "lat": null,
+    "make": null,
+    "orientation": 1,
+    "width": 64
+  },
+  "photo-phone.heic": {
+    "capturedAt": "2024-02-29T08:15:00.000+11:00",
+    "capturedAtSource": "exif",
+    "height": 48,
+    "kind": "photo",
+    "lat": -33.8568,
+    "lon": 151.2153,
+    "make": "Apple",
+    "model": "iPhone 15",
+    "width": 64
+  },
+  "video-no-meta.mp4": {
+    "capturedAtSource": "file",
+    "height": 48,
+    "kind": "video",
+    "width": 64
+  },
+  "video-phone.mov": {
+    "capturedAt": "2022-08-09T16:00:00.000Z",
+    "capturedAtSource": "video",
+    "durationSec": 1,
+    "height": 48,
+    "kind": "video",
+    "lat": -33.8568,
+    "lon": 151.2153,
+    "width": 64
+  },
+  "video-rotated.mp4": {
+    "capturedAt": "2024-03-01T10:20:30.000Z",
+    "capturedAtSource": "video",
+    "durationSec": 1,
+    "height": 64,
+    "kind": "video",
+    "lat": 48.8584,
+    "lon": 2.2945,
+    "width": 48
+  }
+}

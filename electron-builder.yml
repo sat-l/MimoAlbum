@@ -6,7 +6,9 @@ directories:
 files:
   - out/**
   - package.json
-asarUnpack: []
+asarUnpack:
+  # ffprobe must live outside app.asar to be executable.
+  - node_modules/@ffprobe-installer/**
 win:
   target:
     - target: nsis
