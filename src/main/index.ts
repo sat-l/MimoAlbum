@@ -11,10 +11,13 @@ import { LibraryDb } from './library/db'
 import { Library } from './library/library'
 import { Thumbnailer, ffmpegPath } from './thumbs/thumbnailer'
 import { createHeicWorker } from './thumbs/heic'
+import { NATIVE_IMAGE_EXTENSIONS, serveFile } from './media-server'
+import { extensionOf } from '@shared/media'
 
 // Thumbnails are served to the UI from this custom scheme (must be registered before ready).
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'mimo-thumb', privileges: { standard: true, secure: true, supportFetchAPI: true } }
+  { scheme: 'mimo-thumb', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  { scheme: 'mimo-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
 ])
 
 // Tests point the app at a throwaway profile.
@@ -42,6 +45,22 @@ async function serveThumbnail(req: Request): Promise<Response> {
   if (!file) return new Response(null, { status: 404 })
   const res = await net.fetch(pathToFileURL(file).toString())
   return new Response(res.body, { headers: { 'content-type': 'image/webp', 'cache-control': 'max-age=31536000, immutable' } })
+}
+
+/** Full-size media for the viewer. Only items in the library can be served, by id. */
+async function serveMedia(req: Request): Promise<Response> {
+  const id = Number(new URL(req.url).pathname.slice(1))
+  const src = Number.isInteger(id) ? library.db.thumbSource(id) : null
+  if (!src) return new Response(null, { status: 404 })
+  try {
+    if (src.kind === 'video' || NATIVE_IMAGE_EXTENSIONS.has(extensionOf(src.path))) {
+      return await serveFile(src.path, req.headers.get('range'))
+    }
+    const preview = await thumbnailer.get(src, 'preview')
+    return preview ? await serveFile(preview, req.headers.get('range'), 'image/webp') : new Response(null, { status: 415 })
+  } catch {
+    return new Response(null, { status: 404 })
+  }
 }
 
 const broadcast = (channel: string, ...args: unknown[]) => {
@@ -113,11 +132,17 @@ ipcMain.handle(IPC.libraryList, (_e, offset: unknown, limit: unknown) =>
   library.db.listMedia(clampInt(offset, 0, Number.MAX_SAFE_INTEGER, 0), clampInt(limit, 1, 1000, 200))
 )
 ipcMain.handle(IPC.libraryTimeline, () => library.db.timeline())
+ipcMain.handle(IPC.libraryItem, (_e, id: unknown) => (isId(id) ? library.db.detail(id) : null))
+ipcMain.handle(IPC.libraryShowInFolder, (_e, id: unknown) => {
+  const src = isId(id) ? library.db.thumbSource(id) : null
+  if (src) shell.showItemInFolder(src.path)
+})
 ipcMain.handle(IPC.libraryCancel, () => library.cancel())
 ipcMain.handle(IPC.libraryRescan, () => library.rescan())
 
 app.whenReady().then(() => {
   protocol.handle('mimo-thumb', serveThumbnail)
+  protocol.handle('mimo-media', serveMedia)
   createWindow()
   library.start()
   telemetry.track('app.started')

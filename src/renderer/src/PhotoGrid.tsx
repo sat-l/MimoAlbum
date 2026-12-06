@@ -7,7 +7,7 @@ import { GAP, buildLayout, formatDuration, monthLabel, rowAt, visibleRows } from
  * Virtualized grid grouped by month: only rows near the viewport exist in the DOM,
  * so it stays smooth with 50,000+ items.
  */
-export function PhotoGrid({ items }: { items: TimelineEntry[] }) {
+export function PhotoGrid({ items, onOpen }: { items: TimelineEntry[]; onOpen: (index: number) => void }) {
   const scroller = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [scrollTop, setScrollTop] = useState(0)
@@ -56,8 +56,8 @@ export function PhotoGrid({ items }: { items: TimelineEntry[] }) {
               </h2>
             ) : (
               <div key={`r${row.start}`} className="grid-row" style={{ top: row.top, height: layout.tile, gap: GAP }}>
-                {items.slice(row.start, row.end).map((it) => (
-                  <Tile key={it[0]} item={it} size={layout.tile} />
+                {items.slice(row.start, row.end).map((it, i) => (
+                  <Tile key={it[0]} item={it} size={layout.tile} index={row.start + i} onOpen={onOpen} />
                 ))}
               </div>
             )
@@ -68,13 +68,27 @@ export function PhotoGrid({ items }: { items: TimelineEntry[] }) {
   )
 }
 
-const Tile = memo(function Tile({ item, size }: { item: TimelineEntry; size: number }) {
+interface TileProps {
+  item: TimelineEntry
+  size: number
+  index: number
+  onOpen: (index: number) => void
+}
+
+const Tile = memo(function Tile({ item, size, index, onOpen }: TileProps) {
   const [id, kind, , duration] = item
   const [failed, setFailed] = useState(false)
   return (
-    <div className={`tile ${failed ? 'tile-failed' : ''}`} style={{ width: size, height: size }} data-testid="grid-tile" data-id={id}>
+    <button
+      className={`tile ${failed ? 'tile-failed' : ''}`}
+      style={{ width: size, height: size }}
+      onClick={() => onOpen(index)}
+      aria-label={kind === 'v' ? 'Open video' : 'Open photo'}
+      data-testid="grid-tile"
+      data-id={id}
+    >
       {!failed && <img src={thumbUrl(id)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />}
       {kind === 'v' && <span className="tile-duration">▶ {formatDuration(duration)}</span>}
-    </div>
+    </button>
   )
 })

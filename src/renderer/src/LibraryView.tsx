@@ -1,11 +1,14 @@
 import type { LibraryState } from './useLibrary'
+import { useState } from 'react'
 import { PhotoGrid } from './PhotoGrid'
+import { Viewer } from './Viewer'
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
 
 export function LibraryView({ lib }: { lib: LibraryState }) {
   const { stats, progress, loaded, timeline } = lib
   const total = stats.photos + stats.videos
+  const [open, setOpen] = useState<number | null>(null)
 
   return (
     <section className="library">
@@ -29,7 +32,10 @@ export function LibraryView({ lib }: { lib: LibraryState }) {
               Import folder…
             </button>
           </header>
-          <PhotoGrid items={timeline} />
+          <PhotoGrid items={timeline} onOpen={setOpen} />
+          {open !== null && timeline[open] && (
+            <Viewer items={timeline} index={open} onIndex={setOpen} onClose={() => setOpen(null)} />
+          )}
         </>
       )}
     </section>

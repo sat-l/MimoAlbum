@@ -13,6 +13,13 @@ sharp.cache(false)
 
 /** Longest side of a cached thumbnail: crisp for ~240 px tiles on high-DPI screens. */
 export const THUMB_SIZE = 480
+/** Longest side of a full-screen preview, for formats the viewer cannot show directly (HEIC, TIFF, RAW). */
+export const PREVIEW_SIZE = 2560
+export type Variant = 'thumb' | 'preview'
+const VARIANTS: Record<Variant, { size: number; quality: number }> = {
+  thumb: { size: THUMB_SIZE, quality: 72 },
+  preview: { size: PREVIEW_SIZE, quality: 85 }
+}
 const RAW_EXTENSIONS = new Set(['dng', 'cr2', 'cr3', 'nef', 'nrw', 'arw', 'orf', 'rw2', 'raf', 'pef', 'srw'])
 const HEIC_EXTENSIONS = new Set(['heic', 'heif'])
 
@@ -54,8 +61,10 @@ function applyOrientation(img: Sharp, orientation: number): Sharp {
   }
 }
 
-const resize = (img: Sharp) =>
-  img.resize(THUMB_SIZE, THUMB_SIZE, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 72 }).toBuffer()
+const resize = (img: Sharp, variant: Variant = 'thumb') => {
+  const { size, quality } = VARIANTS[variant]
+  return img.resize(size, size, { fit: 'inside', withoutEnlargement: true }).webp({ quality }).toBuffer()
+}
 
 /**
  * Makes and caches small WebP thumbnails. Each one is generated once and reused until the
@@ -76,14 +85,15 @@ export class Thumbnailer {
   }
 
   /** Cache file for this version of the item. A changed original gets a new file name. */
-  cachePath(src: ThumbSource): string {
+  cachePath(src: ThumbSource, variant: Variant = 'thumb'): string {
     const hash = createHash('sha1').update(`${src.path}|${src.size}|${Math.round(src.mtimeMs)}|${src.orientation}`).digest('hex').slice(0, 12)
-    return join(this.cacheDir, (src.id % 256).toString(16).padStart(2, '0'), `${src.id}-${hash}.webp`)
+    const suffix = variant === 'thumb' ? '' : `-${variant}`
+    return join(this.cacheDir, (src.id % 256).toString(16).padStart(2, '0'), `${src.id}-${hash}${suffix}.webp`)
   }
 
   /** Path to the thumbnail, generating it if needed. Null if the file cannot be read. */
-  async get(src: ThumbSource): Promise<string | null> {
-    const file = this.cachePath(src)
+  async get(src: ThumbSource, variant: Variant = 'thumb'): Promise<string | null> {
+    const file = this.cachePath(src, variant)
     if (this.failed.has(file)) return null
     try {
       await stat(file)
@@ -93,7 +103,7 @@ export class Thumbnailer {
     }
     let job = this.inflight.get(file)
     if (!job) {
-      job = this.schedule(() => this.generate(src, file)).finally(() => this.inflight.delete(file))
+      job = this.schedule(() => this.generate(src, file, variant)).finally(() => this.inflight.delete(file))
       this.inflight.set(file, job)
     }
     return job
@@ -113,9 +123,9 @@ export class Thumbnailer {
     })
   }
 
-  private async generate(src: ThumbSource, file: string): Promise<string | null> {
+  private async generate(src: ThumbSource, file: string, variant: Variant): Promise<string | null> {
     try {
-      const webp = await this.render(src)
+      const webp = await this.render(src, variant)
       await mkdir(join(file, '..'), { recursive: true })
       const tmp = `${file}.${process.pid}.tmp`
       await writeFile(tmp, webp)
@@ -128,21 +138,21 @@ export class Thumbnailer {
     }
   }
 
-  private async render(src: ThumbSource): Promise<Buffer> {
-    if (src.kind === 'video') return resize(sharp(await this.videoFrame(src)))
+  private async render(src: ThumbSource, variant: Variant): Promise<Buffer> {
+    if (src.kind === 'video') return resize(sharp(await this.videoFrame(src)), variant)
     const ext = extensionOf(src.path)
     if (HEIC_EXTENSIONS.has(ext)) {
       const raw = await this.decodeHeic(src.path)
-      return resize(applyOrientation(sharp(raw.data, { raw: { width: raw.width, height: raw.height, channels: 4 } }), src.orientation))
+      return resize(applyOrientation(sharp(raw.data, { raw: { width: raw.width, height: raw.height, channels: 4 } }), src.orientation), variant)
     }
     if (RAW_EXTENSIONS.has(ext)) {
       // Use the preview JPEG the camera embedded; it does not carry the orientation itself.
       const preview = await exifr.thumbnail(await readFile(src.path))
       if (!preview) throw new Error('no embedded preview')
-      return resize(applyOrientation(sharp(Buffer.from(preview)), src.orientation))
+      return resize(applyOrientation(sharp(Buffer.from(preview)), src.orientation), variant)
     }
     // Read the file ourselves so no handle stays open. sharp applies EXIF orientation with rotate().
-    return resize(sharp(await readFile(src.path), { failOn: 'none', animated: false }).rotate())
+    return resize(sharp(await readFile(src.path), { failOn: 'none', animated: false }).rotate(), variant)
   }
 
   /** One frame, about 10% in (at most 1 s), already rotated by ffmpeg. */

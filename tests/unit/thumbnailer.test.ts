@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { THUMB_SIZE, Thumbnailer, ffmpegPath, type ThumbSource } from '../../src/main/thumbs/thumbnailer'
+import { PREVIEW_SIZE, THUMB_SIZE, Thumbnailer, ffmpegPath, type ThumbSource } from '../../src/main/thumbs/thumbnailer'
 import { extractMetadata } from '../../src/main/library/metadata'
 
 const FIXTURES = join(__dirname, '..', 'fixtures', 'media')
@@ -67,6 +67,18 @@ describe('Thumbnailer', () => {
     await thumbs.get(await source('photo-no-exif.jpg'))
     await thumbs.get(await source('video-phone.mov', 2))
     expect(sharp.cache().files.current).toBe(0)
+  })
+
+  it('makes a separate, larger preview for the viewer', async () => {
+    const big = join(cache, 'big.tif')
+    await sharp({ create: { width: 4000, height: 3000, channels: 3, background: '#336699' } }).tiff().toFile(big)
+    const s = statSync(big)
+    const src: ThumbSource = { id: 7, path: big, kind: 'photo', size: s.size, mtimeMs: s.mtimeMs, orientation: 1, durationSec: null }
+    const thumb = await thumbs.get(src)
+    const preview = await thumbs.get(src, 'preview')
+    expect(preview).not.toBe(thumb)
+    expect((await sharp(preview!).metadata()).width).toBe(PREVIEW_SIZE)
+    expect((await sharp(thumb!).metadata()).width).toBe(THUMB_SIZE)
   })
 
   it('returns null for unreadable files and does not retry them', async () => {

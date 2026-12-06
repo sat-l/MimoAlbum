@@ -1,5 +1,6 @@
 import { test, expect, type ElectronApplication } from '@playwright/test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import pkg from '../../package.json'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launchApp } from './helpers'
@@ -23,7 +24,8 @@ test('opens the main window with an empty library', async () => {
   const win = await app.firstWindow()
   await expect(win).toHaveTitle('MimoAlbum')
   await expect(win.getByTestId('library-empty')).toBeVisible()
-  await expect(win.getByTestId('app-version')).toHaveText(/^v\d+\.\d+\.\d+/)
+  // The app's own version, not Electron's.
+  await expect(win.getByTestId('app-version')).toHaveText(`v${pkg.version}`)
 })
 
 test('privacy settings default to off and persist across restarts', async () => {

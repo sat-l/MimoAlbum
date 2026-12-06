@@ -1,5 +1,5 @@
 import type { Settings } from './settings'
-import type { LibraryFolder, LibraryStats, MediaSummary, ScanProgress, TimelineEntry } from './library'
+import type { LibraryFolder, LibraryStats, MediaDetail, MediaSummary, ScanProgress, TimelineEntry } from './library'
 
 export const IPC = {
   getSettings: 'settings:get',
@@ -12,6 +12,8 @@ export const IPC = {
   libraryStats: 'library:stats',
   libraryList: 'library:list',
   libraryTimeline: 'library:timeline',
+  libraryItem: 'library:item',
+  libraryShowInFolder: 'library:show-in-folder',
   libraryCancel: 'library:cancel',
   libraryRescan: 'library:rescan',
   // Events from main to the UI
@@ -21,6 +23,9 @@ export const IPC = {
 
 /** URL of an item's thumbnail, served by the main process. */
 export const thumbUrl = (id: number) => `mimo-thumb://item/${id}`
+
+/** URL of an item's full-size photo (or a large preview for HEIC/RAW/TIFF) or its video file. */
+export const mediaUrl = (id: number) => `mimo-media://item/${id}`
 
 export interface AppInfo {
   name: string
@@ -42,6 +47,9 @@ export interface MimoApi {
     stats(): Promise<LibraryStats>
     list(offset: number, limit: number): Promise<MediaSummary[]>
     timeline(): Promise<TimelineEntry[]>
+    item(id: number): Promise<MediaDetail | null>
+    /** Opens the file's folder in Explorer with the file selected. */
+    showInFolder(id: number): Promise<void>
     cancelScan(): Promise<void>
     rescan(): Promise<void>
     /** Subscribe to scan progress. Returns an unsubscribe function. */
