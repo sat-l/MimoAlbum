@@ -1,5 +1,5 @@
 import type { Settings } from './settings'
-import type { LibraryFolder, LibraryStats, MediaSummary, ScanProgress } from './library'
+import type { LibraryFolder, LibraryStats, MediaSummary, ScanProgress, TimelineEntry } from './library'
 
 export const IPC = {
   getSettings: 'settings:get',
@@ -11,12 +11,16 @@ export const IPC = {
   libraryRemoveFolder: 'library:remove-folder',
   libraryStats: 'library:stats',
   libraryList: 'library:list',
+  libraryTimeline: 'library:timeline',
   libraryCancel: 'library:cancel',
   libraryRescan: 'library:rescan',
   // Events from main to the UI
   libraryProgress: 'library:progress',
   libraryChanged: 'library:changed'
 } as const
+
+/** URL of an item's thumbnail, served by the main process. */
+export const thumbUrl = (id: number) => `mimo-thumb://item/${id}`
 
 export interface AppInfo {
   name: string
@@ -37,6 +41,7 @@ export interface MimoApi {
     removeFolder(id: number): Promise<LibraryFolder[]>
     stats(): Promise<LibraryStats>
     list(offset: number, limit: number): Promise<MediaSummary[]>
+    timeline(): Promise<TimelineEntry[]>
     cancelScan(): Promise<void>
     rescan(): Promise<void>
     /** Subscribe to scan progress. Returns an unsubscribe function. */

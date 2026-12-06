@@ -1,5 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
-import { join } from 'node:path'
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron'
+import { join, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import log from 'electron-log/main'
 import { IPC, type AppInfo } from '@shared/ipc'
 import { SettingsStore } from './settings-store'
@@ -8,6 +9,13 @@ import { initCrashReporting } from './crash'
 import { initAutoUpdates } from './updater'
 import { LibraryDb } from './library/db'
 import { Library } from './library/library'
+import { Thumbnailer, ffmpegPath } from './thumbs/thumbnailer'
+import { createHeicWorker } from './thumbs/heic'
+
+// Thumbnails are served to the UI from this custom scheme (must be registered before ready).
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'mimo-thumb', privileges: { standard: true, secure: true, supportFetchAPI: true } }
+])
 
 // Tests point the app at a throwaway profile.
 if (process.env.MIMO_USER_DATA_DIR) app.setPath('userData', process.env.MIMO_USER_DATA_DIR)
@@ -19,6 +27,22 @@ const telemetry = initTelemetry(settings, app.getVersion())
 const library = new Library(new LibraryDb(join(app.getPath('userData'), 'library.db')), {
   watchDelayMs: Number(process.env.MIMO_WATCH_DELAY_MS) || undefined
 })
+
+// The HEIC worker file sits next to this one; packaged apps keep it outside app.asar.
+const heic = createHeicWorker(join(__dirname, 'heic-worker.js').replace(`app.asar${sep}`, `app.asar.unpacked${sep}`))
+const thumbnailer = new Thumbnailer(join(app.getPath('userData'), 'thumbnails'), {
+  ffmpeg: ffmpegPath(),
+  decodeHeic: heic.decode
+})
+
+async function serveThumbnail(req: Request): Promise<Response> {
+  const id = Number(new URL(req.url).pathname.slice(1))
+  const src = Number.isInteger(id) ? library.db.thumbSource(id) : null
+  const file = src ? await thumbnailer.get(src) : null
+  if (!file) return new Response(null, { status: 404 })
+  const res = await net.fetch(pathToFileURL(file).toString())
+  return new Response(res.body, { headers: { 'content-type': 'image/webp', 'cache-control': 'max-age=31536000, immutable' } })
+}
 
 const broadcast = (channel: string, ...args: unknown[]) => {
   for (const w of BrowserWindow.getAllWindows()) w.webContents.send(channel, ...args)
@@ -88,10 +112,12 @@ ipcMain.handle(IPC.libraryStats, () => library.db.stats())
 ipcMain.handle(IPC.libraryList, (_e, offset: unknown, limit: unknown) =>
   library.db.listMedia(clampInt(offset, 0, Number.MAX_SAFE_INTEGER, 0), clampInt(limit, 1, 1000, 200))
 )
+ipcMain.handle(IPC.libraryTimeline, () => library.db.timeline())
 ipcMain.handle(IPC.libraryCancel, () => library.cancel())
 ipcMain.handle(IPC.libraryRescan, () => library.rescan())
 
 app.whenReady().then(() => {
+  protocol.handle('mimo-thumb', serveThumbnail)
   createWindow()
   library.start()
   telemetry.track('app.started')
@@ -102,6 +128,7 @@ app.whenReady().then(() => {
 })
 
 app.on('before-quit', () => {
+  heic.close()
   library.close()
   library.db.close()
 })

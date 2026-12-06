@@ -9,6 +9,15 @@ files:
 asarUnpack:
   # ffprobe must live outside app.asar to be executable.
   - node_modules/@ffprobe-installer/**
+  - node_modules/ffmpeg-static/**
+  # Native image library.
+  - node_modules/sharp/**
+  - node_modules/@img/**
+  # HEIC decoding runs in a worker thread, which loads from outside app.asar.
+  - out/main/heic-worker.js
+  - out/main/chunks/**
+  - node_modules/heic-decode/**
+  - node_modules/libheif-js/**
 win:
   target:
     - target: nsis

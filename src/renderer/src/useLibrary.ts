@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { LibraryFolder, LibraryStats, ScanProgress } from '@shared/library'
+import type { LibraryFolder, LibraryStats, ScanProgress, TimelineEntry } from '@shared/library'
 
 /** Live library state: folders, counts and the current scan, kept up to date by events from main. */
 export function useLibrary() {
@@ -7,11 +7,13 @@ export function useLibrary() {
   const [stats, setStats] = useState<LibraryStats>({ photos: 0, videos: 0, folders: 0 })
   const [progress, setProgress] = useState<ScanProgress | null>(null)
   const [loaded, setLoaded] = useState(false)
+  const [timeline, setTimeline] = useState<TimelineEntry[]>([])
 
   const refresh = useCallback(async () => {
-    const [f, s] = await Promise.all([window.mimo.library.folders(), window.mimo.library.stats()])
+    const [f, s, t] = await Promise.all([window.mimo.library.folders(), window.mimo.library.stats(), window.mimo.library.timeline()])
     setFolders(f)
     setStats(s)
+    setTimeline(t)
     setLoaded(true)
   }, [])
 
@@ -21,8 +23,8 @@ export function useLibrary() {
     let lastRefresh = 0
     const offProgress = window.mimo.library.onProgress((p) => {
       setProgress(p.phase === 'discovering' || p.phase === 'reading' ? p : null)
-      // Show counts growing during a long import, at most once a second.
-      if (p.phase === 'reading' && Date.now() - lastRefresh > 1000) {
+      // Show the library growing during a long import, at most every 2 seconds.
+      if (p.phase === 'reading' && Date.now() - lastRefresh > 2000) {
         lastRefresh = Date.now()
         refresh()
       }
@@ -43,7 +45,7 @@ export function useLibrary() {
     refresh()
   }, [refresh])
 
-  return { folders, stats, progress, loaded, addFolder, removeFolder, cancel: window.mimo.library.cancelScan, refresh }
+  return { folders, stats, progress, loaded, timeline, addFolder, removeFolder, cancel: window.mimo.library.cancelScan, refresh }
 }
 
 export type LibraryState = ReturnType<typeof useLibrary>
