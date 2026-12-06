@@ -1,11 +1,15 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import exifr from 'exifr'
 import sharp, { type Sharp } from 'sharp'
 import { extensionOf } from '@shared/media'
 import { decodeHeicInline, type HeicDecoder } from './heic'
+
+// libvips caches open files; on Windows that stops users deleting or renaming their photos.
+// Each thumbnail is made once, so the cache brings nothing here.
+sharp.cache(false)
 
 /** Longest side of a cached thumbnail: crisp for ~240 px tiles on high-DPI screens. */
 export const THUMB_SIZE = 480
@@ -133,12 +137,12 @@ export class Thumbnailer {
     }
     if (RAW_EXTENSIONS.has(ext)) {
       // Use the preview JPEG the camera embedded; it does not carry the orientation itself.
-      const preview = await exifr.thumbnail(src.path)
+      const preview = await exifr.thumbnail(await readFile(src.path))
       if (!preview) throw new Error('no embedded preview')
       return resize(applyOrientation(sharp(Buffer.from(preview)), src.orientation))
     }
-    // sharp reads EXIF orientation itself when rotate() is called without an angle.
-    return resize(sharp(src.path, { failOn: 'none', animated: false }).rotate())
+    // Read the file ourselves so no handle stays open. sharp applies EXIF orientation with rotate().
+    return resize(sharp(await readFile(src.path), { failOn: 'none', animated: false }).rotate())
   }
 
   /** One frame, about 10% in (at most 1 s), already rotated by ffmpeg. */

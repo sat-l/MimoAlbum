@@ -63,6 +63,12 @@ describe('Thumbnailer', () => {
     expect(Math.max(meta.width!, meta.height!)).toBe(THUMB_SIZE)
   })
 
+  it('keeps no files open after generating (Windows could not delete or rename them)', async () => {
+    await thumbs.get(await source('photo-no-exif.jpg'))
+    await thumbs.get(await source('video-phone.mov', 2))
+    expect(sharp.cache().files.current).toBe(0)
+  })
+
   it('returns null for unreadable files and does not retry them', async () => {
     const src = await source('corrupt.jpg')
     expect(await thumbs.get(src)).toBeNull()
