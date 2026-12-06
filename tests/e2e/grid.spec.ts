@@ -34,12 +34,12 @@ test('shows imported photos and videos as thumbnails grouped by month', async ()
   const seen = new Map<string, { loaded: boolean; failed: boolean; video: boolean }>()
   for (let step = 0; step < 50; step++) {
     await expect
-      .poll(() => win.locator('.tile img').evaluateAll((imgs) => imgs.every((i) => (i as HTMLImageElement).complete)), { timeout: 20_000 })
+      .poll(() => win.locator('.tile img').evaluateAll((imgs) => imgs.every((i) => (i as unknown as { complete: boolean; naturalWidth: number }).complete)), { timeout: 20_000 })
       .toBe(true)
     const tiles = await win.getByTestId('grid-tile').evaluateAll((els) =>
       els.map((el) => ({
         id: el.getAttribute('data-id')!,
-        loaded: ((el.querySelector('img') as HTMLImageElement | null)?.naturalWidth ?? 0) > 0,
+        loaded: ((el.querySelector('img') as unknown as { naturalWidth: number } | null)?.naturalWidth ?? 0) > 0,
         failed: el.classList.contains('tile-failed'),
         video: !!el.querySelector('.tile-duration')
       }))
