@@ -1,0 +1,83 @@
+{
+  "Café – été 日本 🎉.jpg": {
+    "height": 48,
+    "kind": "photo",
+    "width": 64
+  },
+  "dup-a.jpg": {
+    "duplicateOf": null,
+    "height": 48,
+    "kind": "photo",
+    "width": 64
+  },
+  "nested/2019/summer/beach/deep.jpg": {
+    "capturedAt": "2019-07-20T15:00:00.000",
+    "height": 48,
+    "kind": "photo",
+    "width": 64
+  },
+  "nested/copies/dup-b.jpg": {
+    "duplicateOf": "dup-a.jpg",
+    "height": 48,
+    "kind": "photo",
+    "width": 64
+  },
+  "orientation/orient-1.jpg": {
+    "height": 48,
+    "kind": "photo",
+    "orientation": 1,
+    "width": 64
+  },
+  "orientation/orient-2.jpg": {
+    "height": 48,
+    "kind": "photo",
+    "orientation": 2,
+    "width": 64
+  },
+  "orientation/orient-3.jpg": {
+    "height": 48,
+    "kind": "photo",
+    "orientation": 3,
+    "width": 64
+  },
+  "orientation/orient-4.jpg": {
+    "height": 48,
+    "kind": "photo",
+    "orientation": 4,
+    "width": 64
+  },
+  "orientation/orient-5.jpg": {
+    "height": 48,
+    "kind": "photo",
+    "orientation": 5,
+    "width": 64
+  },
+  "orientation/orient-6.jpg": {
+    "height": 48,
+    "kind": "photo",
+    "orientation": 6,
+    "width": 64
+  },
+  "orientation/orient-7.jpg": {
+    "height": 48,
+    "kind": "photo",
+    "orientation": 7,
+    "width": 64
+  },
+  "orientation/orient-8.jpg": {
+    "height": 48,
+    "kind": "photo",
+    "orientation": 8,
+    "width": 64
+  },
+  "Ünïcödé földer/naïve photo.png": {
+    "height": 48,
+    "kind": "photo",
+    "width": 64
+  },
+  "Ünïcödé földer/v1.2 final (copy).webp": {
+    "height": 48,
+    "kind": "photo",
+    "width": 64
+  }
+}
