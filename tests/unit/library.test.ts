@@ -1,9 +1,10 @@
-import { cpSync, mkdirSync, mkdtempSync, rmSync, statSync, unlinkSync, utimesSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { LibraryDb } from '../../src/main/library/db'
 import { Library } from '../../src/main/library/library'
+import { copyTree } from '../copy-tree'
 import type { ScanProgress } from '../../src/shared/library'
 
 const FIXTURES = join(__dirname, '..', 'fixtures', 'media')
@@ -95,5 +96,21 @@ describe('Library', () => {
   it('rejects paths that are not folders', async () => {
     await expect(lib.addFolder(join(dir, 'a', 'sub', 'photo-full.jpg'))).rejects.toThrow('Not a folder')
     await expect(lib.addFolder(join(dir, 'missing'))).rejects.toThrow()
+  })
+})
+
+describe('Unicode folder names', () => {
+  it('imports the edge-case fixtures from a folder named with accents, CJK and emoji', async () => {
+    const edge = join(__dirname, '..', 'fixtures', 'edge')
+    const expected = Object.keys(JSON.parse(readFileSync(join(edge, 'expected.json'), 'utf8')))
+    const photos = join(dir, 'Fotos ünïcode 写真 🎉')
+    copyTree(edge, photos) // not cpSync: it mangles non-ASCII paths on Windows
+    expect(existsSync(join(photos, 'Café – été 日本 🎉.jpg'))).toBe(true)
+    const events: ScanProgress[] = []
+    lib.on('progress', (p: ScanProgress) => events.push(p))
+    await lib.addFolder(photos)
+    await lib.whenIdle()
+    expect(events.filter((e) => e.phase === 'error')).toEqual([])
+    expect(lib.db.stats().photos).toBe(expected.length)
   })
 })

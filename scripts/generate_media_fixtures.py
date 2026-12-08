@@ -3,8 +3,11 @@
 
 Requires: Python 3, Pillow, pillow-heif, ffmpeg (with libx264) on PATH.
 Run from the repo root:  python3 scripts/generate_media_fixtures.py
-Outputs go to tests/fixtures/media/ and are committed. The expected values
-live in tests/fixtures/media/expected.json, which the tests read.
+Outputs are committed and the generator is deterministic (same bytes every run):
+- tests/fixtures/media/: one file per format/metadata case, plus expected.json.
+- tests/fixtures/edge/:  EXIF orientations 1-8, nested folders, duplicates and
+  Unicode names, plus expected.json (paths relative to edge/).
+See tests/fixtures/README.md for what each file covers.
 """
 import json
 import os
@@ -14,12 +17,15 @@ import tempfile
 import zlib
 from fractions import Fraction
 
+import shutil
+
 from PIL import Image, ImageDraw
 from PIL.TiffImagePlugin import IFDRational
 import pillow_heif
 
 pillow_heif.register_heif_opener()
 OUT = os.path.join('tests', 'fixtures', 'media')
+EDGE = os.path.join('tests', 'fixtures', 'edge')
 EXIF_IFD, GPS_IFD = 0x8769, 0x8825
 
 
@@ -168,5 +174,75 @@ def main():
     print(f'Wrote {len(expected)} fixtures to {OUT}')
 
 
+def upright():
+    """64x48, yellow block top-left and red block top-right, so both rotation and mirroring show."""
+    img = Image.new('RGB', (64, 48), (70, 130, 200))
+    d = ImageDraw.Draw(img)
+    d.rectangle([0, 0, 15, 15], fill=(240, 200, 60))
+    d.rectangle([48, 0, 63, 15], fill=(220, 40, 40))
+    return img
+
+
+# Stored pixels for each EXIF orientation, so that applying the orientation shows upright().
+STORE = {
+    1: None,
+    2: Image.Transpose.FLIP_LEFT_RIGHT,
+    3: Image.Transpose.ROTATE_180,
+    4: Image.Transpose.FLIP_TOP_BOTTOM,
+    5: Image.Transpose.TRANSPOSE,
+    6: Image.Transpose.ROTATE_90,
+    7: Image.Transpose.TRANSVERSE,
+    8: Image.Transpose.ROTATE_270,
+}
+
+
+def edge():
+    shutil.rmtree(EDGE, ignore_errors=True)
+    expected = {}
+
+    def save(rel, img, exp, **kw):
+        path = os.path.join(EDGE, *rel.split('/'))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        img.save(path, **kw)
+        expected[rel] = exp
+
+    # EXIF orientations 1-8: every one must display as upright() (64x48, yellow top-left, red top-right).
+    for o, t in STORE.items():
+        img = upright() if t is None else upright().transpose(t)
+        save(f'orientation/orient-{o}.jpg', img, {'kind': 'photo', 'orientation': o, 'width': 64, 'height': 48},
+             exif=exif(f'2022:0{o}:01 12:00:00', orientation=o), quality=95)
+        from PIL import ImageOps
+        check = ImageOps.exif_transpose(Image.open(os.path.join(EDGE, 'orientation', f'orient-{o}.jpg')))
+        assert check.size == (64, 48) and check.getpixel((4, 4))[2] < 120 and check.getpixel((60, 4))[0] > 150, o
+
+    # Nested folders, several levels deep.
+    save('nested/2019/summer/beach/deep.jpg', picture(color=(30, 160, 90)),
+         {'kind': 'photo', 'width': 64, 'height': 48, 'capturedAt': '2019-07-20T15:00:00.000'},
+         exif=exif('2019:07:20 15:00:00'), quality=80)
+
+    # Exact duplicates in two folders: both are separate library items.
+    save('dup-a.jpg', picture(color=(150, 60, 160)), {'kind': 'photo', 'width': 64, 'height': 48, 'duplicateOf': None},
+         exif=exif('2018:03:03 09:00:00'), quality=80)
+    os.makedirs(os.path.join(EDGE, 'nested', 'copies'), exist_ok=True)
+    shutil.copyfile(os.path.join(EDGE, 'dup-a.jpg'), os.path.join(EDGE, 'nested', 'copies', 'dup-b.jpg'))
+    expected['nested/copies/dup-b.jpg'] = {'kind': 'photo', 'width': 64, 'height': 48, 'duplicateOf': 'dup-a.jpg'}
+
+    # Unicode and awkward names (accents, CJK, emoji, spaces, a dot-heavy name) in files and folders.
+    save('Café – été 日本 🎉.jpg', picture(color=(200, 120, 40)), {'kind': 'photo', 'width': 64, 'height': 48}, quality=80)
+    save('Ünïcödé földer/naïve photo.png', picture(color=(40, 40, 160)), {'kind': 'photo', 'width': 64, 'height': 48})
+    save('Ünïcödé földer/v1.2 final (copy).webp', picture(color=(120, 160, 40)), {'kind': 'photo', 'width': 64, 'height': 48}, quality=80)
+
+    # Not media: must be ignored by the scanner.
+    os.makedirs(EDGE, exist_ok=True)
+    with open(os.path.join(EDGE, 'notes.txt'), 'w', encoding='utf-8') as f:
+        f.write('not a photo\n')
+
+    with open(os.path.join(EDGE, 'expected.json'), 'w', encoding='utf-8') as f:
+        json.dump(expected, f, indent=2, sort_keys=True, ensure_ascii=False)
+        f.write('\n')
+    print(f'Wrote {len(expected)} edge-case fixtures to {EDGE}')
+
+
 if __name__ == '__main__':
     main()
+    edge()
