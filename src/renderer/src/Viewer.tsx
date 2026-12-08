@@ -199,6 +199,7 @@ function InfoPanel({ detail: d }: { detail: MediaDetail }) {
           {d.capturedAtSource === 'file' && <span className="muted"> (file date; no capture date in this file)</span>}
         </dd>
         {camera && (<><dt>Camera</dt><dd data-testid="info-camera">{camera}</dd></>)}
+        {d.place && (<><dt>Near</dt><dd data-testid="info-place-name">{d.place}</dd></>)}
         {d.gps && (<><dt>Place</dt><dd data-testid="info-place">{formatCoords(d.gps.lat, d.gps.lon)}</dd></>)}
         {d.width && d.height && (<><dt>Size</dt><dd data-testid="info-size">{d.width} × {d.height} · {formatBytes(d.size)}</dd></>)}
         {d.durationSec !== null && (<><dt>Length</dt><dd>{formatDuration(d.durationSec)}</dd></>)}

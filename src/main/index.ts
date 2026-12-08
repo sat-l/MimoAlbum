@@ -14,6 +14,8 @@ import { createHeicWorker } from './thumbs/heic'
 import { NATIVE_IMAGE_EXTENSIONS, serveFile } from './media-server'
 import { extensionOf } from '@shared/media'
 import { cleanName, type LibraryFilter } from '@shared/library'
+import { cleanQuery } from '@shared/query'
+import { placeIndex } from './library/places'
 
 // Thumbnails are served to the UI from this custom scheme (must be registered before ready).
 protocol.registerSchemesAsPrivileged([
@@ -31,6 +33,13 @@ const telemetry = initTelemetry(settings, app.getVersion())
 const library = new Library(new LibraryDb(join(app.getPath('userData'), 'library.db')), {
   watchDelayMs: Number(process.env.MIMO_WATCH_DELAY_MS) || undefined
 })
+// Place names from GPS, offline. Loaded after start-up so the window isn't kept waiting.
+placeIndex()
+  .then((places) => {
+    const filled = library.db.setGeocoder((lat, lon) => places.nearest(lat, lon)?.label ?? null)
+    if (filled) broadcast(IPC.libraryChanged)
+  })
+  .catch((e) => log.error('place names unavailable', e))
 
 // The HEIC worker file sits next to this one; packaged apps keep it outside app.asar.
 const heic = createHeicWorker(join(__dirname, 'heic-worker.js').replace(`app.asar${sep}`, `app.asar.unpacked${sep}`))
@@ -147,7 +156,8 @@ const change = <T>(fn: () => T): T => {
   return result
 }
 
-ipcMain.handle(IPC.libraryTimeline, (_e, filter: unknown) => library.db.timeline(toFilter(filter)))
+ipcMain.handle(IPC.libraryTimeline, (_e, filter: unknown, query: unknown) => library.db.timeline(toFilter(filter), cleanQuery(query)))
+ipcMain.handle(IPC.libraryCameras, () => library.db.cameras())
 ipcMain.handle(IPC.itemsFavorite, (_e, ids: unknown, fav: unknown) => change(() => library.db.setFavorite(toIds(ids), fav === true)))
 ipcMain.handle(IPC.albumsList, () => library.db.albums())
 ipcMain.handle(IPC.albumsCreate, (_e, name: unknown) => {

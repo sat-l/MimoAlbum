@@ -118,3 +118,10 @@ button.tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 .viewer-info .chip button { margin: 0; padding: 0 6px; border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 14px; }
 .tag-input { width: 110px; padding: 4px 8px; border-radius: 12px; border: 1px dashed #ffffff40; background: none; color: var(--text); font: inherit; font-size: 12px; }
 .info-albums { margin: 0; padding-left: 18px; font-size: 13px; }
+.search-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.search-bar .search-input { flex: 1 1 260px; min-width: 200px; padding: 8px 12px; border-radius: 8px; border: 1px solid #ffffff30; background: var(--panel); color: var(--text); font: inherit; font-size: 14px; }
+.search-bar .search-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.search-bar select, .search-bar input[type='date'] { padding: 7px 8px; border-radius: 6px; border: 1px solid #ffffff30; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; color-scheme: dark; }
+.search-bar .date-range { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.search-bar .check { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+.search-bar .filter-clear { padding: 7px 12px; border-radius: 6px; border: 0; background: none; color: var(--accent); cursor: pointer; font: inherit; font-size: 13px; }

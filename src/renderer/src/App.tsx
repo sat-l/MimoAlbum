@@ -1,20 +1,30 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppInfo } from '@shared/ipc'
 import type { LibraryFilter } from '@shared/library'
 import { SettingsPanel } from './SettingsPanel'
 import { LibraryView } from './LibraryView'
 import { Prompt, type PromptRequest } from './Prompt'
 import { useLibrary } from './useLibrary'
+import type { LibraryQuery } from '@shared/query'
 import { viewGone } from './view-gone'
 
 export type View = LibraryFilter | { type: 'settings' }
 
 export function App() {
-  const [view, setView] = useState<View>({ type: 'all' })
+  const [view, setViewState] = useState<View>({ type: 'all' })
   const [info, setInfo] = useState<AppInfo | null>(null)
   const [prompt, setPrompt] = useState<PromptRequest | null>(null)
   const filter: LibraryFilter = view.type === 'settings' ? { type: 'all' } : view
-  const lib = useLibrary(filter)
+  // Search and filters belong to the view they were set in: switching views starts fresh.
+  const viewKey = JSON.stringify(view)
+  const [searchState, setSearchState] = useState<{ view: string; query: LibraryQuery }>({ view: viewKey, query: {} })
+  const query = searchState.view === viewKey ? searchState.query : {}
+  const setQuery = useCallback((q: LibraryQuery) => setSearchState({ view: viewKey, query: q }), [viewKey])
+  const setView = useCallback((v: View) => {
+    setViewState(v)
+    setSearchState({ view: JSON.stringify(v), query: {} }) // coming back to a view doesn't bring back an old search
+  }, [])
+  const lib = useLibrary(filter, query)
 
   useEffect(() => {
     window.mimo.getAppInfo().then(setInfo)
@@ -26,8 +36,12 @@ export function App() {
     if (!lib.loaded) return
     const current = { albums: new Set(lib.albums.map((a) => a.id)), tags: new Set(lib.tags.map((t) => t.id)) }
     if (viewGone(view, seen.current, current)) setView({ type: 'all' })
+    // Drop a filter on an album or tag that no longer exists.
+    if ((query.albumId && !current.albums.has(query.albumId)) || (query.tagId && !current.tags.has(query.tagId))) {
+      setQuery({ ...query, albumId: current.albums.has(query.albumId ?? 0) ? query.albumId : undefined, tagId: current.tags.has(query.tagId ?? 0) ? query.tagId : undefined })
+    }
     seen.current = current
-  }, [lib.loaded, lib.albums, lib.tags, view])
+  }, [lib.loaded, lib.albums, lib.tags, view, query, setQuery])
 
   const is = (v: View) => JSON.stringify(v) === JSON.stringify(view)
   const nav = (v: View, label: React.ReactNode, testId: string, extra?: string) => (
@@ -84,7 +98,7 @@ export function App() {
         {view.type === 'settings' ? (
           <SettingsPanel lib={lib} />
         ) : (
-          <LibraryView key={JSON.stringify(view)} lib={lib} filter={view} onPrompt={setPrompt} onNavigate={setView} />
+          <LibraryView key={viewKey} lib={lib} filter={view} query={query} onQuery={setQuery} onPrompt={setPrompt} onNavigate={setView} />
         )}
       </main>
       {prompt && <Prompt request={prompt} onClose={() => setPrompt(null)} />}
