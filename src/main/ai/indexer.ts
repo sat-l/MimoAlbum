@@ -19,6 +19,8 @@ export interface IndexerDeps {
   /** Wait this long after the user scrolls or views something before indexing again. */
   idleMs?: number
   batchSize?: number
+  /** After each batch is saved (null vec = unreadable). */
+  onSaved?(rows: { id: number; vec: Uint8Array | null }[]): void
   log?: { info(...a: unknown[]): void; warn(...a: unknown[]): void }
 }
 
@@ -173,5 +175,6 @@ export class Indexer extends EventEmitter {
     // If the AI stopped mid-batch, the failures are its, not the files': save nothing, retry later.
     if (this.stopped || !this.deps.ready()) return
     this.deps.db.saveEmbeddings(this.deps.model, rows)
+    this.deps.onSaved?.(rows.map((r) => ({ id: r.src.id, vec: r.vec })))
   }
 }

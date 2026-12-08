@@ -3,7 +3,8 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { MediaMetadata } from '@shared/media'
 import type { Album, LibraryFilter, LibraryFolder, LibraryStats, MediaDetail, MediaSummary, PackedTimeline, Tag, TimelineEntry } from '@shared/library'
-import { packTimeline, unpackTimeline } from '@shared/library'
+import { packTimeline, pickTimeline, unpackTimeline } from '@shared/library'
+import { rankResults } from '@shared/semantic'
 import { basename, dirname as parentDir } from 'node:path'
 import type { ThumbSource } from '../thumbs/thumbnailer'
 import { cameraLabel, foldText, likePattern, searchWords, type Camera, type LibraryQuery } from '@shared/query'
@@ -268,6 +269,17 @@ export class LibraryDb {
   /** What the grid needs for a view, narrowed by search and filters, newest first. */
   timeline(filter: LibraryFilter = { type: 'all' }, query: LibraryQuery = {}): TimelineEntry[] {
     return unpackTimeline(this.timelinePacked(filter, query))
+  }
+
+  /**
+   * Search with meaning as well as words: score gives each indexed item's similarity to the search
+   * text (null when AI isn't available: then this is the classic word search). Filters still apply.
+   */
+  searchPacked(filter: LibraryFilter, query: LibraryQuery, score: ((id: number) => number | undefined) | null): PackedTimeline {
+    if (!score || !searchWords(query.text).length) return this.timelinePacked(filter, query)
+    const candidates = this.timelinePacked(filter, { ...query, text: undefined })
+    const words = new Set(this.timelinePacked(filter, query).ids)
+    return pickTimeline(candidates, rankResults(candidates.ids, score, words), true)
   }
 
   /** The same as timeline, packed for sending to the UI (see PackedTimeline). */

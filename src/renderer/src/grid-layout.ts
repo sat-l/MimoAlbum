@@ -1,4 +1,5 @@
 import type { TimelineEntry } from '@shared/library'
+import { BEST_MATCHES } from '@shared/library'
 
 export const HEADER_HEIGHT = 52
 export const GAP = 4
@@ -65,6 +66,7 @@ const monthNames = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'nu
 
 /** "2023-07" -> "July 2023" (in the user's language). */
 export function monthLabel(month: string): string {
+  if (month === BEST_MATCHES) return 'Best matches'
   const [y, m] = month.split('-').map(Number)
   if (!y || !m) return month
   return monthNames.format(new Date(Date.UTC(y, m - 1, 1)))

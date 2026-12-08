@@ -19,6 +19,7 @@ import { placeIndex } from './library/places'
 import { AiController } from './ai/controller'
 import { AiEngine } from './ai/engine'
 import { Indexer } from './ai/indexer'
+import { SemanticIndex } from './ai/semantic-index'
 import { ModelStore } from './ai/models'
 import { activeManifest } from './ai/manifest'
 
@@ -101,6 +102,7 @@ library.on('changed', () => broadcast(IPC.libraryChanged))
 
 // AI index: embeds every item's thumbnail (videos: a few frames) in the background.
 const manifest = activeManifest()
+const semantic = manifest ? new SemanticIndex(library.db, `${manifest.id}@${manifest.version}`, (t) => ai.embedText(t)) : null
 const indexer = manifest
   ? new Indexer({
     db: library.db,
@@ -109,9 +111,17 @@ const indexer = manifest
     videoFrames: (src, n) => thumbnailer.videoFrames(src, n),
     embed: (inputs) => ai.embedImages(inputs),
     ready: () => ai.ready,
+    onSaved: (rows) => semantic?.add(rows),
     log
   })
   : null
+// Load the search index once AI is ready, so the first search doesn't wait for it.
+let warmed = false
+ai.on('status', () => {
+  if (warmed || !semantic || !ai.ready) return
+  warmed = true
+  setTimeout(() => semantic.size, 2000)
+})
 if (indexer) {
   ai.setIndexer(indexer)
   library.on('changed', () => indexer.wake())
@@ -218,7 +228,19 @@ const change = <T>(fn: () => T): T => {
   return result
 }
 
-ipcMain.handle(IPC.libraryTimeline, (_e, filter: unknown, query: unknown) => library.db.timelinePacked(toFilter(filter), cleanQuery(query)))
+ipcMain.handle(IPC.libraryTimeline, async (_e, filter: unknown, query: unknown) => {
+  const f = toFilter(filter)
+  const q = cleanQuery(query)
+  // Search by meaning when AI is ready; otherwise (or if it fails) the classic word search.
+  let score: ((id: number) => number | undefined) | null = null
+  if (q.text && semantic && ai.ready) {
+    score = await semantic.scorer(q.text).catch((err) => {
+      log.warn('search by meaning failed', err)
+      return null
+    })
+  }
+  return library.db.searchPacked(f, q, score)
+})
 ipcMain.handle(IPC.libraryCameras, () => library.db.cameras())
 ipcMain.handle(IPC.itemsFavorite, (_e, ids: unknown, fav: unknown) => change(() => library.db.setFavorite(toIds(ids), fav === true)))
 ipcMain.handle(IPC.albumsList, () => library.db.albums())

@@ -138,6 +138,13 @@ test('indexes every item in the background, can pause, and stays paused after a 
   await expect(index).toHaveAttribute('data-done', '12')
   await expect(index).toContainText('Indexing paused')
 
+  // Searching while some items aren't indexed yet says results will get better.
+  await win.getByTestId('nav-library').click()
+  await win.getByTestId('search-input').fill('france')
+  await expect(win.getByTestId('photo-grid')).toHaveAttribute('data-ranked', 'true')
+  await expect(win.getByTestId('search-index-note')).toContainText('Still getting to know your photos')
+  await win.getByTestId('nav-settings').click()
+
   // Still paused after a restart; Resume finishes the job.
   await app.close()
   app = await launchApp(join(root, 'profile'), env)
@@ -149,4 +156,34 @@ test('indexes every item in the background, can pause, and stays paused after a 
   await win.getByTestId('ai-index-pause').click()
   const total = await index.getAttribute('data-total')
   await expect(index).toHaveAttribute('data-done', total!, { timeout: 60_000 })
+})
+
+test('searches by meaning once AI is on: best matches first, word matches still found', async () => {
+  test.setTimeout(120_000)
+  const photos = join(root, 'photos')
+  cpSync(resolve('tests/fixtures/media'), photos, { recursive: true })
+  app = await launchApp(join(root, 'profile'), { MIMO_TEST_GPU: '1', MIMO_TEST_AI_MANIFEST: manifest() })
+  win = await app.firstWindow()
+  await stubFolderPicker(app, [photos])
+  await win.getByTestId('import-folder').click()
+  const grid = win.getByTestId('photo-grid')
+  await expect(grid).toHaveAttribute('data-items', '12')
+  await win.getByTestId('nav-settings').click()
+  await expect(win.getByTestId('ai-index')).toHaveAttribute('data-done', '12', { timeout: 60_000 })
+  await win.getByTestId('nav-library').click()
+
+  // "france" is a place (2 items, taken in Paris): those stay in, ranked with anything that looks alike.
+  await win.getByTestId('search-input').fill('france')
+  await expect(grid).toHaveAttribute('data-ranked', 'true')
+  await expect(win.getByTestId('grid-month').first()).toContainText('Best matches')
+  expect(Number(await grid.getAttribute('data-items'))).toBeGreaterThanOrEqual(2)
+  await expect(win.getByTestId('search-index-note')).toHaveCount(0) // everything is indexed
+
+  // Filters still apply, and clearing the search goes back to the timeline by month.
+  await win.getByTestId('filter-kind').selectOption('video')
+  await expect(grid).toHaveAttribute('data-ranked', 'true')
+  expect(Number(await grid.getAttribute('data-items'))).toBeGreaterThanOrEqual(1)
+  await win.getByTestId('filter-clear').click()
+  await expect(grid).toHaveAttribute('data-ranked', 'false')
+  await expect(grid).toHaveAttribute('data-items', '12')
 })
