@@ -10,3 +10,5 @@ playwright-report/
 Thumbs.db
 .env
 .env.*
+scale-results.json
+scale-report.md

@@ -96,7 +96,8 @@ export function LibraryView({ lib, filter, query, onQuery, onPrompt, onNavigate 
           className="muted"
           data-testid="library-count"
           data-total={filter.type === 'all' && !searching ? total : timeline.length}
-          data-query-ms={lib.queryMs ?? undefined}
+          data-query-ms={lib.queryMs?.ms}
+          data-query-seq={lib.queryMs?.seq}
         >
           {searching ? plural(timeline.length, 'result')
             : filter.type === 'all' ? `${plural(stats.photos, 'photo')} · ${plural(stats.videos, 'video')}`

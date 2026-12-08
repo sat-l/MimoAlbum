@@ -1,0 +1,106 @@
+import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { launchApp, stubFolderPicker } from '../e2e/helpers'
+
+/**
+ * Nightly scale test (#9). Imports SCALE_LIBRARY (built by scripts/scale/build-library.mjs),
+ * then measures import time, peak memory, first screen after restart, and search latency.
+ * Writes SCALE_RESULTS (JSON) for scripts/scale/check.mjs, which applies the thresholds.
+ */
+const LIBRARY = process.env.SCALE_LIBRARY
+const RESULTS = resolve(process.env.SCALE_RESULTS ?? 'scale-results.json')
+
+type G = {
+  mimo: {
+    library: {
+      onProgress: (cb: (p: { phase: string }) => void) => void
+      stats: () => Promise<{ photos: number; videos: number }>
+    }
+  }
+  __phases: string[]
+}
+
+async function memoryMB(app: ElectronApplication): Promise<number> {
+  const kb = await app.evaluate(({ app }) => app.getAppMetrics().reduce((sum, p) => sum + p.memory.workingSetSize, 0))
+  return kb / 1024
+}
+
+const countFiles = (dir: string): number =>
+  readdirSync(dir, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? countFiles(join(dir, e.name)) : 1), 0)
+
+test('scale: import, memory, first screen and search on a large library', async () => {
+  test.skip(!LIBRARY, 'set SCALE_LIBRARY to a folder built by scripts/scale/build-library.mjs')
+  const items = countFiles(LIBRARY!)
+  const root = mkdtempSync(join(tmpdir(), 'mimo-scale-'))
+  const profile = join(root, 'profile')
+  let app: ElectronApplication | undefined
+  try {
+    // 1. Import, sampling memory every 2 s.
+    app = await launchApp(profile)
+    let win: Page = await app.firstWindow()
+    await win.evaluate(() => {
+      const g = globalThis as unknown as G
+      g.__phases = []
+      g.mimo.library.onProgress((p) => g.__phases.push(p.phase))
+    })
+    await stubFolderPicker(app, [LIBRARY!])
+    let peakMemoryMB = await memoryMB(app)
+    const t0 = Date.now()
+    await win.getByTestId('import-folder').click()
+    for (;;) {
+      const phases = await win.evaluate(() => (globalThis as unknown as G).__phases)
+      if (phases.includes('error') || phases.includes('cancelled')) throw new Error(`import ended with ${phases.at(-1)}`)
+      peakMemoryMB = Math.max(peakMemoryMB, await memoryMB(app))
+      if (phases.includes('done')) break
+      await new Promise((r) => setTimeout(r, 2000))
+    }
+    const importMinutes = (Date.now() - t0) / 60_000
+    const stats = await win.evaluate(() => (globalThis as unknown as G).mimo.library.stats())
+    expect(stats.photos + stats.videos).toBe(items)
+    await app.close()
+
+    // 2. Cold start with the full library.
+    app = await launchApp(profile)
+    win = await app.firstWindow()
+    const grid = win.getByTestId('photo-grid')
+    await expect(grid).toHaveAttribute('data-first-render-ms', /\d+/, { timeout: 60_000 })
+    const firstRenderMs = Number(await grid.getAttribute('data-first-render-ms'))
+
+    // 3. Search and filters, end to end (UI -> main -> SQLite -> UI).
+    const count = win.getByTestId('library-count')
+    const searchMs: number[] = []
+    /** Runs a search/filter change and records how long its query took, end to end. */
+    const timed = async (action: () => Promise<unknown>) => {
+      const seq = await count.getAttribute('data-query-seq')
+      await action()
+      await expect(count).not.toHaveAttribute('data-query-seq', seq ?? '', { timeout: 10_000 })
+      await win.waitForTimeout(300) // let a debounced search settle on its final query
+      searchMs.push(Number(await count.getAttribute('data-query-ms')))
+    }
+    for (const text of ['beach', 'paris france', 'canon eos', 'zzz-no-match']) {
+      await timed(() => win.getByTestId('search-input').fill(text))
+    }
+    await timed(() => win.getByTestId('filter-clear').click())
+    await timed(() => win.getByTestId('filter-kind').selectOption('photo'))
+    await timed(() => win.getByTestId('filter-from').fill('2020-01-01'))
+
+    const results = {
+      items,
+      sourceImages: Number(process.env.SCALE_SOURCE_IMAGES) || null,
+      platform: `${process.platform}-${process.arch}`,
+      importMinutes,
+      peakMemoryMB,
+      firstRenderMs,
+      searchMs,
+      searchMsMax: Math.max(...searchMs),
+      at: new Date().toISOString()
+    }
+    writeFileSync(RESULTS, JSON.stringify(results, null, 2) + '\n')
+    console.log(JSON.stringify(results, null, 2))
+  } finally {
+    await app?.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
