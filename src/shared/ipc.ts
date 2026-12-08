@@ -1,5 +1,5 @@
 import type { Settings } from './settings'
-import type { AiStatus } from './ai'
+import type { AiDiskUsage, AiStatus } from './ai'
 import type { AddFoldersResult, Album, LibraryFilter, LibraryFolder, LibraryStats, MediaDetail, MediaSummary, PackedTimeline, ScanProgress, Tag } from './library'
 import type { Camera, LibraryQuery } from './query'
 
@@ -35,6 +35,9 @@ export const IPC = {
   aiStatusChanged: 'ai:status-changed',
   aiSetIndexPaused: 'ai:set-index-paused',
   aiActivity: 'ai:activity',
+  aiSetFaces: 'ai:set-faces',
+  aiDiskUsage: 'ai:disk-usage',
+  aiClearData: 'ai:clear-data',
   // Events from main to the UI
   libraryProgress: 'library:progress',
   libraryChanged: 'library:changed'
@@ -97,6 +100,12 @@ export interface MimoApi {
     retry(): Promise<void>
     /** Pauses or resumes background indexing (remembered across restarts). */
     setIndexPaused(paused: boolean): Promise<void>
+    /** Turns face recognition on or off. */
+    setFaces(on: boolean): Promise<AiStatus>
+    /** Disk space used by the model and by what AI learned about the library. */
+    diskUsage(): Promise<AiDiskUsage>
+    /** Deletes what AI learned (search index, faces, text found); with the model too, AI turns off. */
+    clearData(withModel: boolean): Promise<AiStatus>
     /** Tells AI the user is scrolling or viewing, so indexing holds off for a moment. */
     activity(): void
     /** Fires when the AI status or download progress changes. Returns an unsubscribe function. */

@@ -187,3 +187,67 @@ test('searches by meaning once AI is on: best matches first, word matches still 
   await expect(grid).toHaveAttribute('data-ranked', 'false')
   await expect(grid).toHaveAttribute('data-items', '12')
 })
+
+test('face recognition has its own switch, remembered after a restart, and needs AI on', async () => {
+  const env = { MIMO_TEST_GPU: '1', MIMO_TEST_AI_MANIFEST: manifest() }
+  await openSettings(env)
+  const faces = win.getByTestId('ai-faces')
+  await expect(faces).toBeChecked()
+  await expect(faces).toBeEnabled()
+  await faces.uncheck()
+  await expect(faces).not.toBeChecked()
+  await app!.close()
+  await openSettings(env)
+  await expect(win.getByTestId('ai-faces')).not.toBeChecked()
+  await win.getByTestId('ai-enabled').uncheck()
+  await expect(win.getByTestId('ai-faces')).toBeDisabled()
+  await expect(win.getByTestId('ai-faces-note')).toContainText('Needs AI')
+})
+
+test('shows disk used and clears AI data: the index starts over; with the model, AI turns off', async () => {
+  test.setTimeout(120_000)
+  const photos = join(root, 'photos')
+  cpSync(resolve('tests/fixtures/media'), photos, { recursive: true })
+  app = await launchApp(join(root, 'profile'), { MIMO_TEST_GPU: '1', MIMO_TEST_AI_MANIFEST: manifest() })
+  win = await app.firstWindow()
+  await stubFolderPicker(app, [photos])
+  await win.getByTestId('import-folder').click()
+  await expect(win.getByTestId('photo-grid')).toHaveAttribute('data-items', '12')
+  await win.getByTestId('nav-settings').click()
+  const index = win.getByTestId('ai-index')
+  await expect(index).toHaveAttribute('data-done', '12', { timeout: 60_000 })
+
+  // Disk used: the model, plus what AI learned.
+  const disk = win.getByTestId('ai-disk')
+  const modelBytes = files['vision.onnx'].length + files['text.onnx'].length
+  await expect(disk).not.toHaveAttribute('data-model', '0')
+  expect(Number(await disk.getAttribute('data-model'))).toBeGreaterThanOrEqual(modelBytes)
+  await expect(disk).not.toHaveAttribute('data-data', '0')
+  await expect(disk).toContainText('AI uses')
+
+  // Cancel changes nothing.
+  await win.getByTestId('ai-clear').click()
+  await win.getByTestId('ai-clear-cancel').click()
+  await expect(win.getByTestId('ai-clear-confirm-box')).toHaveCount(0)
+  await expect(index).toHaveAttribute('data-done', '12')
+
+  // Clear (paused, to see it): the index is empty; resuming builds it again. The model stays.
+  await win.getByTestId('ai-index-pause').click()
+  await win.getByTestId('ai-clear').click()
+  await win.getByTestId('ai-clear-confirm').click()
+  await expect(index).toHaveAttribute('data-done', '0')
+  await expect(disk).toHaveAttribute('data-data', '0')
+  await win.getByTestId('ai-index-pause').click()
+  await expect(index).toHaveAttribute('data-done', '12', { timeout: 60_000 })
+  await expect(win.getByTestId('ai-model-status')).toHaveAttribute('data-state', 'ready')
+  await expect(win.getByTestId('ai-enabled')).toBeChecked()
+
+  // Clear with the model: AI turns off, nothing left on disk.
+  await win.getByTestId('ai-clear').click()
+  await win.getByTestId('ai-clear-model').check()
+  await win.getByTestId('ai-clear-confirm').click()
+  await expect(win.getByTestId('ai-enabled')).not.toBeChecked()
+  await expect(disk).toHaveAttribute('data-model', '0')
+  await expect(disk).toHaveAttribute('data-data', '0')
+  await expect(disk).toContainText('no disk space')
+})

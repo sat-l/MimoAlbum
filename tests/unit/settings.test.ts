@@ -22,13 +22,13 @@ describe('normalizeSettings', () => {
     expect(s).toEqual({
       telemetry: { usage: true, crashReports: false },
       updates: { channel: 'stable' },
-      ai: { enabled: null, gpuFound: true, indexPaused: false }
+      ai: { enabled: null, gpuFound: true, indexPaused: false, faces: true }
     })
   })
 
   it('starts with AI undecided, so the first launch can check for a graphics card', () => {
-    expect(normalizeSettings({}).ai).toEqual({ enabled: null, gpuFound: null, indexPaused: false })
-    expect(normalizeSettings({ ai: { enabled: false, gpuFound: false } }).ai).toEqual({ enabled: false, gpuFound: false, indexPaused: false })
+    expect(normalizeSettings({}).ai).toEqual({ enabled: null, gpuFound: null, indexPaused: false, faces: true })
+    expect(normalizeSettings({ ai: { enabled: false, gpuFound: false } }).ai).toEqual({ enabled: false, gpuFound: false, indexPaused: false, faces: true })
   })
 })
 

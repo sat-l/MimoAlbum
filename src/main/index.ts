@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell, utilityProce
 import { join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import log from 'electron-log/main'
+import type { AiDiskUsage } from '@shared/ai'
 import { IPC, type AppInfo } from '@shared/ipc'
 import { SettingsStore } from './settings-store'
 import { initTelemetry } from './telemetry'
@@ -49,16 +50,18 @@ placeIndex()
 
 // AI: on by default only with a graphics card; the model downloads the first time AI is on.
 const aiWorker = join(__dirname, 'ai-worker.js').replace(`app.asar${sep}`, `app.asar.unpacked${sep}`)
+const aiModels = new ModelStore(join(app.getPath('userData'), 'models'), activeManifest(), { fetch: (url, init) => net.fetch(String(url), init) })
 const ai = new AiController(
   settings,
-  new ModelStore(join(app.getPath('userData'), 'models'), activeManifest(), { fetch: (url, init) => net.fetch(String(url), init) }),
+  aiModels,
   new AiEngine(() => {
     const proc = utilityProcess.fork(aiWorker, [], { serviceName: 'MimoAlbum AI', stdio: 'pipe' })
     // The AI process's own error output goes to the app log, so a crash leaves a trace.
     proc.stderr?.on('data', (d: Buffer) => log.warn(`[AI] ${d.toString().trimEnd()}`))
     proc.stdout?.on('data', (d: Buffer) => log.info(`[AI] ${d.toString().trimEnd()}`))
     return proc
-  })
+  }),
+  (name, props) => telemetry.track(name, props)
 )
 ai.on('status', (s) => broadcast(IPC.aiStatusChanged, s))
 
@@ -122,6 +125,10 @@ ai.on('status', () => {
   warmed = true
   setTimeout(() => semantic.size, 2000)
 })
+ai.setDataClearer(() => {
+  library.db.clearEmbeddings()
+  semantic?.reset()
+})
 if (indexer) {
   ai.setIndexer(indexer)
   library.on('changed', () => indexer.wake())
@@ -168,6 +175,15 @@ ipcMain.handle(IPC.aiSetEnabled, (_e, on: unknown) => {
 ipcMain.handle(IPC.aiRetry, () => ai.retry())
 ipcMain.handle(IPC.aiSetIndexPaused, (_e, paused: unknown) => {
   if (typeof paused === 'boolean') ai.setIndexPaused(paused)
+})
+ipcMain.handle(IPC.aiSetFaces, (_e, on: unknown) => {
+  if (typeof on === 'boolean') ai.setFaces(on)
+  return ai.status()
+})
+ipcMain.handle(IPC.aiDiskUsage, (): AiDiskUsage => ({ model: aiModels.diskBytes(), data: library.db.aiDataBytes() }))
+ipcMain.handle(IPC.aiClearData, (_e, withModel: unknown) => {
+  if (typeof withModel === 'boolean') ai.clearData(withModel)
+  return ai.status()
 })
 ipcMain.on(IPC.aiActivity, () => indexer?.activity())
 ipcMain.handle(IPC.getAppInfo, (): AppInfo => ({

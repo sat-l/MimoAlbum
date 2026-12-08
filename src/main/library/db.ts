@@ -501,6 +501,12 @@ export class LibraryDb {
     return (this.stmt('SELECT media_id AS id, vec FROM embeddings WHERE model = ? AND vec IS NOT NULL').all(model) as { id: number; vec: Uint8Array }[])
   }
 
+  /** Bytes used by what AI stored about the library. */
+  aiDataBytes(): number {
+    const r = this.stmt('SELECT COALESCE(SUM(LENGTH(vec)), 0) + COUNT(*) * 40 AS n FROM embeddings').get() as { n: number }
+    return r.n
+  }
+
   /** Deletes the AI index (Settings → Clear AI data). */
   clearEmbeddings() {
     this.db.exec('DELETE FROM embeddings')

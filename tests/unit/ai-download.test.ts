@@ -6,8 +6,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ChecksumError, downloadFile } from '../../src/main/ai/download'
+import { EventEmitter } from 'node:events'
+import { AiController } from '../../src/main/ai/controller'
+import type { AiEngine } from '../../src/main/ai/engine'
+import type { Indexer } from '../../src/main/ai/indexer'
 import { ModelStore } from '../../src/main/ai/models'
-import type { ModelFile, ModelManifest } from '../../src/shared/ai'
+import { SettingsStore } from '../../src/main/settings-store'
+import { formatBytes, type ModelFile, type ModelManifest } from '../../src/shared/ai'
 
 const body = Buffer.from(Array.from({ length: 300_000 }, (_, i) => i % 251))
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex')
@@ -146,5 +151,114 @@ describe('model store', () => {
 
   it('says there is no model when the app has none yet', () => {
     expect(new ModelStore(dir, null).status().state).toBe('unavailable')
+  })
+})
+
+describe('AI data on disk', () => {
+  const manifest = (): ModelManifest => ({ id: 'test-model', version: 1, credit: 'test', files: [file()] })
+
+  it('says how much the model takes, partial downloads included, and deletes all of it', async () => {
+    const store = new ModelStore(join(dir, 'models'), manifest())
+    expect(store.diskBytes()).toBe(0)
+    await store.ensure()
+    expect(store.diskBytes()).toBeGreaterThanOrEqual(body.length)
+    store.remove()
+    expect(store.diskBytes()).toBe(0)
+    expect(store.status().state).toBe('missing')
+  })
+
+  it('formats sizes for people', () => {
+    expect(formatBytes(0)).toBe('0 MB')
+    expect(formatBytes(20_000)).toBe('0.1 MB')
+    expect(formatBytes(4_230_000)).toBe('4.2 MB')
+    expect(formatBytes(153_400_000)).toBe('153 MB')
+    expect(formatBytes(1_230_000_000)).toBe('1.2 GB')
+  })
+})
+
+describe('AI settings controls', () => {
+  /** A stand-in AI process that starts at once. */
+  class FakeEngine extends EventEmitter {
+    running = false
+    lastExitCode = null
+    async start() {
+      this.running = true
+      return 'cpu' as const
+    }
+    stop() {
+      this.running = false
+    }
+  }
+  class FakeIndexer extends EventEmitter {
+    log: string[] = []
+    status() {
+      return { done: 7, total: 9, paused: false, running: true }
+    }
+    setPaused() {}
+    start() {
+      this.log.push('start')
+    }
+    stop() {
+      this.log.push('stop')
+    }
+  }
+
+  async function setup() {
+    const settings = new SettingsStore(dir)
+    settings.update({ ai: { enabled: true, gpuFound: true } })
+    const models = new ModelStore(join(dir, 'models'), { id: 'test-model', version: 1, credit: 'test', files: [file()] })
+    const engine = new FakeEngine()
+    const events: [string, unknown][] = []
+    const ai = new AiController(settings, models, engine as unknown as AiEngine, (name, props) => events.push([name, props]))
+    const indexer = new FakeIndexer()
+    ai.setIndexer(indexer as unknown as Indexer)
+    let cleared = 0
+    ai.setDataClearer(() => cleared++)
+    ai.start(null)
+    await new Promise<void>((resolve) => ai.on('status', (s) => s.engine === 'cpu' && resolve()))
+    return { settings, models, engine, ai, indexer, events, cleared: () => cleared }
+  }
+
+  it('turns face recognition on and off, and remembers it', async () => {
+    const { ai } = await setup()
+    expect(ai.status().faces).toBe(true)
+    ai.setFaces(false)
+    expect(ai.status().faces).toBe(false)
+    expect(new SettingsStore(dir).get().ai.faces).toBe(false)
+  })
+
+  it('clears AI data and starts indexing again, keeping the model', async () => {
+    const { ai, indexer, models, cleared } = await setup()
+    indexer.log = []
+    ai.clearData(false)
+    expect(cleared()).toBe(1)
+    expect(indexer.log).toEqual(['stop', 'start'])
+    expect(models.status().state).toBe('ready')
+    expect(ai.status().enabled).toBe(true)
+  })
+
+  it('with the model too, deletes it and turns AI off so it does not download again', async () => {
+    const { ai, models, engine, cleared } = await setup()
+    ai.clearData(true)
+    expect(cleared()).toBe(1)
+    expect(models.diskBytes()).toBe(0)
+    expect(engine.running).toBe(false)
+    expect(ai.status()).toMatchObject({ enabled: false, state: 'off' })
+    expect(requests.filter((r) => r.path === '/model.onnx')).toHaveLength(1) // no second download
+  })
+
+  it('records counts and timings only, never names or paths', async () => {
+    const { ai, events } = await setup()
+    ai.setFaces(false)
+    ai.clearData(true)
+    expect(events.map((e) => e[0])).toEqual([
+      'ai.model_downloaded', 'ai.engine_started', 'ai.faces_changed', 'ai.enabled_changed', 'ai.data_cleared'
+    ])
+    for (const [, props] of events) {
+      for (const v of Object.values((props ?? {}) as Record<string, unknown>)) {
+        expect(typeof v === 'number' || typeof v === 'boolean' || v === 'cpu' || v === 'gpu').toBe(true)
+      }
+    }
+    expect(events.find((e) => e[0] === 'ai.data_cleared')![1]).toEqual({ items: 7, model: true })
   })
 })

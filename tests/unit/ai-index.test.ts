@@ -50,6 +50,15 @@ describe('AI index in the library database', () => {
 
   const vec = quantize(unit(1, 2, 3))
 
+  it('says how much space the index takes, and frees it when cleared', () => {
+    expect(db.aiDataBytes()).toBe(0)
+    db.saveEmbeddings(M1, db.embeddingQueue(M1, 10).map((src) => ({ src, vec })))
+    expect(db.aiDataBytes()).toBeGreaterThanOrEqual(3 * vec.length)
+    db.clearEmbeddings()
+    expect(db.aiDataBytes()).toBe(0)
+    expect(db.embeddingCounts(M1)).toEqual({ done: 0, total: 3 })
+  })
+
   it('queues items without an embedding, and counts what is done', () => {
     expect(db.embeddingCounts(M1)).toEqual({ done: 0, total: 3 })
     const queue = db.embeddingQueue(M1, 2)

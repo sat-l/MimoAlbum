@@ -41,6 +41,9 @@ const api: MimoApi = {
     setEnabled: (on) => ipcRenderer.invoke(IPC.aiSetEnabled, on),
     retry: () => ipcRenderer.invoke(IPC.aiRetry),
     setIndexPaused: (paused) => ipcRenderer.invoke(IPC.aiSetIndexPaused, paused),
+    setFaces: (on) => ipcRenderer.invoke(IPC.aiSetFaces, on),
+    diskUsage: () => ipcRenderer.invoke(IPC.aiDiskUsage),
+    clearData: (withModel) => ipcRenderer.invoke(IPC.aiClearData, withModel),
     activity: () => ipcRenderer.send(IPC.aiActivity),
     onStatus: (cb) => subscribe(IPC.aiStatusChanged, cb)
   },
