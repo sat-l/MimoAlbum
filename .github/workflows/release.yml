@@ -75,14 +75,37 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npx playwright test --trace off
-      - name: Build installer and publish to GitHub Releases
+      # One draft release first: electron-builder uploads its files in parallel, and without an
+      # existing release each upload created its own (v0.1.0-beta.1 ended up split across two).
+      - name: Create a draft release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          if [[ "$VERSION" == *-* ]]; then TYPE=prerelease; else TYPE=release; fi
-          npx electron-builder --win --publish always -c.publish.releaseType=$TYPE
+          PRE=$([[ "$VERSION" == *-* ]] && echo --prerelease || true)
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --draft $PRE \
+            --title "MimoAlbum $TAG" --generate-notes
+      - name: Build installer and upload it to the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win --publish always
+      - name: Check the draft has every file, then publish it
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          ASSETS=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name] | join(" ")')
+          echo "Assets: $ASSETS"
+          for want in '.exe' '.exe.blockmap' 'latest.yml'; do
+            [[ " $ASSETS" == *"$want"* ]] || { echo "::error::release is missing *$want"; exit 1; }
+          done
+          COUNT=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.tag_name == \"$TAG\")] | length")
+          [[ "$COUNT" == "1" ]] || { echo "::error::expected 1 release for $TAG, found $COUNT"; exit 1; }
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false
 
   smoke-test:
     name: Install and launch released build
