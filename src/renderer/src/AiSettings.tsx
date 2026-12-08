@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useAiStatus } from './useAiStatus'
 import { aiReason, type AiStatus } from '@shared/ai'
 
 const mb = (bytes: number) => `${Math.round(bytes / 1e6)} MB`
@@ -36,12 +36,7 @@ function IndexProgress({ index }: { index: NonNullable<AiStatus['index']> }) {
 
 /** Settings → AI: on/off, why it's on or off, and the model download. */
 export function AiSettings() {
-  const [status, setStatus] = useState<AiStatus | null>(null)
-
-  useEffect(() => {
-    window.mimo.ai.status().then(setStatus)
-    return window.mimo.ai.onStatus(setStatus)
-  }, [])
+  const [status, setStatus] = useAiStatus()
 
   if (!status) return null
   const text = modelText(status)

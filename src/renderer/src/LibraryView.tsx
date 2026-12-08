@@ -5,6 +5,7 @@ import { PhotoGrid } from './PhotoGrid'
 import { Viewer } from './Viewer'
 import { SelectionBar } from './SelectionBar'
 import { SearchBar } from './SearchBar'
+import { useAiStatus } from './useAiStatus'
 import { FolderNotices } from './FolderNotices'
 import { isEmptyQuery, type LibraryQuery } from '@shared/query'
 import type { PromptRequest } from './Prompt'
@@ -23,7 +24,8 @@ interface Props {
 }
 
 export function LibraryView({ lib, filter, query, onQuery, onPrompt, onNavigate }: Props) {
-  const { stats, progress, loaded, timeline } = lib
+  const { stats, progress, loaded, timeline, ranked } = lib
+  const [ai] = useAiStatus()
   const total = stats.photos + stats.videos
   const [open, setOpen] = useState<number | null>(null)
   const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION)
@@ -117,6 +119,11 @@ export function LibraryView({ lib, filter, query, onQuery, onPrompt, onNavigate 
         </div>
       </header>
       <SearchBar lib={lib} filter={filter} query={query} onQuery={onQuery} />
+      {ranked && ai?.index && ai.index.done < ai.index.total && (
+        <p className="muted search-note" data-testid="search-index-note">
+          Still getting to know your photos ({ai.index.done.toLocaleString()} of {ai.index.total.toLocaleString()}). Results will get better.
+        </p>
+      )}
       {selection.selected.size > 0 && (
         <SelectionBar lib={lib} filter={filter} ids={[...selection.selected]} onPrompt={onPrompt} onClear={() => setSelection(EMPTY_SELECTION)} />
       )}
@@ -130,7 +137,7 @@ export function LibraryView({ lib, filter, query, onQuery, onPrompt, onNavigate 
           </p>
         </div>
       ) : (
-        <PhotoGrid items={timeline} selected={selection.selected} onTile={onTile} />
+        <PhotoGrid ranked={ranked} items={timeline} selected={selection.selected} onTile={onTile} />
       )}
       {open !== null && timeline[open] && <Viewer items={timeline} index={open} onIndex={setOpen} onClose={() => setOpen(null)} />}
     </section>

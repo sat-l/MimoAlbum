@@ -10,7 +10,7 @@ import { GAP, buildLayout, formatDuration, monthLabel, rowAt, visibleRows } from
  */
 type TileClick = (index: number, mods: { ctrl: boolean; shift: boolean; checkbox?: boolean }) => void
 
-export function PhotoGrid({ items, selected, onTile }: { items: TimelineEntry[]; selected: Set<number>; onTile: TileClick }) {
+export function PhotoGrid({ items, selected, onTile, ranked = false }: { items: TimelineEntry[]; selected: Set<number>; onTile: TileClick; ranked?: boolean }) {
   const scroller = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [scrollTop, setScrollTop] = useState(0)
@@ -48,6 +48,7 @@ export function PhotoGrid({ items, selected, onTile }: { items: TimelineEntry[];
         className="grid-scroller"
         ref={scroller}
         data-testid="photo-grid"
+        data-ranked={ranked}
         data-items={items.length}
         onScroll={(e) => {
           setScrollTop(e.currentTarget.scrollTop)

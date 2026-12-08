@@ -10,6 +10,8 @@ export function useLibrary(filter: LibraryFilter, query: LibraryQuery = {}) {
   const [progress, setProgress] = useState<ScanProgress | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [timeline, setTimeline] = useState<TimelineEntry[]>([])
+  /** The results are a search by meaning, best match first. */
+  const [ranked, setRanked] = useState(false)
   const [albums, setAlbums] = useState<Album[]>([])
   const [tags, setTags] = useState<Tag[]>([])
   const [cameras, setCameras] = useState<Camera[]>([])
@@ -25,7 +27,7 @@ export function useLibrary(filter: LibraryFilter, query: LibraryQuery = {}) {
     // The timeline goes first: main answers requests in order, so it doesn't wait behind the others.
     const [t, fo, s, a, tg, c] = await Promise.all([
       window.mimo.library.timeline(f, q).then((packed) => {
-        const r = unpackTimeline(packed)
+        const r = { items: unpackTimeline(packed), ranked: !!packed.ranked }
         setQueryMs({ ms: Math.round(performance.now() - t0), seq: mine })
         return r
       }),
@@ -39,7 +41,8 @@ export function useLibrary(filter: LibraryFilter, query: LibraryQuery = {}) {
     setCameras(c)
     setFolders(fo)
     setStats(s)
-    setTimeline(t)
+    setTimeline(t.items)
+    setRanked(t.ranked)
     setAlbums(a)
     setTags(tg)
     setLoaded(true)
@@ -78,7 +81,7 @@ export function useLibrary(filter: LibraryFilter, query: LibraryQuery = {}) {
     refresh()
   }, [refresh])
 
-  return { folders, stats, progress, loaded, timeline, albums, tags, cameras, queryMs, importFailures, dismissImportFailures, addFolder, removeFolder, cancel: window.mimo.library.cancelScan, refresh }
+  return { folders, stats, progress, loaded, timeline, ranked, albums, tags, cameras, queryMs, importFailures, dismissImportFailures, addFolder, removeFolder, cancel: window.mimo.library.cancelScan, refresh }
 }
 
 export type LibraryState = ReturnType<typeof useLibrary>

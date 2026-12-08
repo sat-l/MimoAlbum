@@ -102,6 +102,26 @@ export interface PackedTimeline {
   months: string[]
   /** NaN when there is no duration. */
   duration: Float64Array
+  /** Best match first (a search by meaning) rather than newest first. */
+  ranked?: boolean
+}
+
+/** The month of every item in ranked results: they show under one heading, not by date. */
+export const BEST_MATCHES = 'best'
+
+/** The rows at these positions, in this order. */
+export function pickTimeline(p: PackedTimeline, rows: number[], ranked: boolean): PackedTimeline {
+  const n = rows.length
+  const out: PackedTimeline = {
+    ids: new Int32Array(n), flags: new Uint8Array(n), month: new Uint16Array(n), months: p.months, duration: new Float64Array(n), ranked
+  }
+  rows.forEach((r, i) => {
+    out.ids[i] = p.ids[r]
+    out.flags[i] = p.flags[r]
+    out.month[i] = p.month[r]
+    out.duration[i] = p.duration[r]
+  })
+  return out
 }
 
 /** Packs rows of [id, isVideo, month, durationSec, favorite], as they come from the database. */
@@ -133,7 +153,8 @@ export function unpackTimeline(p: PackedTimeline): TimelineEntry[] {
   const out = new Array<TimelineEntry>(n)
   for (let i = 0; i < n; i++) {
     const d = p.duration[i]
-    out[i] = [p.ids[i], p.flags[i] & 1 ? 'v' : 'p', p.months[p.month[i]], Number.isNaN(d) ? null : d, p.flags[i] & 2 ? 1 : 0]
+    const month = p.ranked ? BEST_MATCHES : p.months[p.month[i]]
+    out[i] = [p.ids[i], p.flags[i] & 1 ? 'v' : 'p', month, Number.isNaN(d) ? null : d, p.flags[i] & 2 ? 1 : 0]
   }
   return out
 }
