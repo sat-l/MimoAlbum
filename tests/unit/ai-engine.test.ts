@@ -23,6 +23,11 @@ describe('CLIP tokenizer', () => {
     expect(tokenizer.encode('dog')).toEqual([49406, 1929, 49407])
   })
 
+  it('reads merges with Windows line endings (CRLF) the same way', () => {
+    const crlf = new ClipTokenizer(readFileSync('src/main/ai/clip-merges.txt', 'utf8').replace(/\n/g, '\r\n'))
+    expect(crlf.encode('a photo of a cat')).toEqual([49406, 320, 1125, 539, 320, 2368, 49407])
+  })
+
   it('handles any text: accents, other scripts, emoji, empty', () => {
     for (const text of ['Zürich café', '東京タワー', 'beach 🏖️ 2023!', "dog's bday", '']) {
       const ids = tokenizer.encode(text)

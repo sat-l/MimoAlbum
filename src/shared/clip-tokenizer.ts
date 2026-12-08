@@ -42,7 +42,7 @@ export class ClipTokenizer {
   constructor(merges: string) {
     const symbols = byteSymbols()
     this.bytes = symbols.byByte
-    const pairs = merges.split('\n').filter((l) => l && !l.startsWith('#version')).map((l) => l.split(' '))
+    const pairs = merges.split(/\r?\n/).filter((l) => l && !l.startsWith('#version')).map((l) => l.split(' '))
     const vocab = [...symbols.inOrder, ...symbols.inOrder.map((s) => `${s}</w>`), ...pairs.map(([a, b]) => a + b), '<|startoftext|>', '<|endoftext|>']
     vocab.forEach((t, i) => this.ids.set(t, i))
     pairs.forEach(([a, b], i) => this.ranks.set(`${a} ${b}`, i))
