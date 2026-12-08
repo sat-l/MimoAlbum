@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AddFoldersResult, Album, LibraryFilter, LibraryFolder, LibraryStats, ScanProgress, Tag, TimelineEntry } from '@shared/library'
+import { unpackTimeline } from '@shared/library'
 import type { Camera, LibraryQuery } from '@shared/query'
 
 /** Live library state for the current view, kept up to date by events from main. */
@@ -21,10 +22,15 @@ export function useLibrary(filter: LibraryFilter, query: LibraryQuery = {}) {
     const [f, q] = JSON.parse(filterKey) as [LibraryFilter, LibraryQuery]
     const mine = ++seq.current
     const t0 = performance.now()
-    const [fo, s, t, a, tg, c] = await Promise.all([
+    // The timeline goes first: main answers requests in order, so it doesn't wait behind the others.
+    const [t, fo, s, a, tg, c] = await Promise.all([
+      window.mimo.library.timeline(f, q).then((packed) => {
+        const r = unpackTimeline(packed)
+        setQueryMs({ ms: Math.round(performance.now() - t0), seq: mine })
+        return r
+      }),
       window.mimo.library.folders(),
       window.mimo.library.stats(),
-      window.mimo.library.timeline(f, q).then((r) => (setQueryMs({ ms: Math.round(performance.now() - t0), seq: mine }), r)),
       window.mimo.albums.list(),
       window.mimo.tags.list(),
       window.mimo.library.cameras()

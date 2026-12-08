@@ -2,7 +2,8 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { MediaMetadata } from '@shared/media'
-import type { Album, LibraryFilter, LibraryFolder, LibraryStats, MediaDetail, MediaSummary, Tag, TimelineEntry } from '@shared/library'
+import type { Album, LibraryFilter, LibraryFolder, LibraryStats, MediaDetail, MediaSummary, PackedTimeline, Tag, TimelineEntry } from '@shared/library'
+import { packTimeline, unpackTimeline } from '@shared/library'
 import { basename, dirname as parentDir } from 'node:path'
 import type { ThumbSource } from '../thumbs/thumbnailer'
 import { cameraLabel, foldText, likePattern, searchWords, type Camera, type LibraryQuery } from '@shared/query'
@@ -67,6 +68,8 @@ export function captureSortKey(capturedAt: string, hasTimeZone: boolean): number
 export class LibraryDb {
   readonly db: DatabaseSync
   private stmts: Record<string, StatementSync> = {}
+  /** Recent timelines (about 17 bytes per item), see timelinePacked. */
+  private timelineCache = new Map<string, { changes: number; packed: PackedTimeline }>()
 
   constructor(file: string) {
     if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true })
@@ -246,9 +249,13 @@ export class LibraryDb {
     )
   }
 
-  /** Everything the grid needs, in display order. About 30 bytes per item. */
-  /** Item ids in display order (newest first) for a view, narrowed by search and filters. */
+  /** What the grid needs for a view, narrowed by search and filters, newest first. */
   timeline(filter: LibraryFilter = { type: 'all' }, query: LibraryQuery = {}): TimelineEntry[] {
+    return unpackTimeline(this.timelinePacked(filter, query))
+  }
+
+  /** The same as timeline, packed for sending to the UI (see PackedTimeline). */
+  timelinePacked(filter: LibraryFilter = { type: 'all' }, query: LibraryQuery = {}): PackedTimeline {
     const where: string[] = []
     const args: (string | number)[] = []
     if (filter.type === 'favorites' || query.favorites) where.push('favorite = 1')
@@ -296,13 +303,25 @@ export class LibraryDb {
         where.push(`(${any.join(' OR ')})`)
       }
     }
-    const sql = `SELECT id, kind, substr(captured_at, 1, 7) AS month, duration_sec, favorite FROM media
+    const sql = `SELECT id, kind = 'video', substr(captured_at, 1, 7), duration_sec, favorite FROM media
       ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY sort_key DESC, id DESC`
     // Search SQL varies with the words, so don't cache those statements.
-    const rows = (words.length ? this.db.prepare(sql) : this.stmt(sql)).all(...args) as {
-      id: number; kind: string; month: string; duration_sec: number | null; favorite: number
-    }[]
-    return rows.map((r) => [r.id, r.kind === 'video' ? 'v' : 'p', r.month, r.duration_sec, r.favorite ? 1 : 0])
+    // Clearing a search or going back to a view asks for the same list again: reuse it while the
+    // library is unchanged. total_changes() goes up with every insert, update and delete.
+    const changes = (this.stmt('SELECT total_changes() AS n').get() as { n: number }).n
+    const key = JSON.stringify([sql, args])
+    const hit = this.timelineCache.get(key)
+    if (hit && hit.changes === changes) {
+      this.timelineCache.delete(key)
+      this.timelineCache.set(key, hit) // most recently used last
+      return hit.packed
+    }
+    const st = words.length ? this.db.prepare(sql) : this.stmt(sql)
+    st.setReturnArrays(true) // plain arrays: no object per row
+    const packed = packTimeline(st.all(...args) as unknown as unknown[][])
+    this.timelineCache.set(key, { changes, packed })
+    if (this.timelineCache.size > 4) this.timelineCache.delete(this.timelineCache.keys().next().value!)
+    return packed
   }
 
   /** Cameras in the library, most used first. */

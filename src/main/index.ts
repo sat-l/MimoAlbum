@@ -183,7 +183,7 @@ const change = <T>(fn: () => T): T => {
   return result
 }
 
-ipcMain.handle(IPC.libraryTimeline, (_e, filter: unknown, query: unknown) => library.db.timeline(toFilter(filter), cleanQuery(query)))
+ipcMain.handle(IPC.libraryTimeline, (_e, filter: unknown, query: unknown) => library.db.timelinePacked(toFilter(filter), cleanQuery(query)))
 ipcMain.handle(IPC.libraryCameras, () => library.db.cameras())
 ipcMain.handle(IPC.itemsFavorite, (_e, ids: unknown, fav: unknown) => change(() => library.db.setFavorite(toIds(ids), fav === true)))
 ipcMain.handle(IPC.albumsList, () => library.db.albums())

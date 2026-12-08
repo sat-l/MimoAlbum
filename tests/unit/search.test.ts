@@ -2,10 +2,12 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { deserialize, serialize } from 'node:v8'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { LibraryDb, SCHEMA_V1, type Geocoder } from '../../src/main/library/db'
 import { PlaceIndex } from '../../src/main/library/places'
 import type { MediaMetadata } from '../../src/shared/media'
+import { unpackTimeline, type PackedTimeline } from '../../src/shared/library'
 
 const places = new PlaceIndex(
   ['48.8534\t2.3488\tParis\tÎle-de-France\tFrance', '47.3667\t8.5500\tZürich\tZurich\tSwitzerland', '-22.9064\t-43.1822\tRio de Janeiro\tRio de Janeiro\tBrazil'].join('\n')
@@ -153,6 +155,7 @@ describe('speed', () => {
     ]
     for (const q of queries) {
       big.timeline({ type: 'all' }, q) // warm up
+      big.setFavorite([all[1]], queries.indexOf(q) % 2 === 0) // a change, so the timeline isn't reused
       const t0 = performance.now()
       const n = big.timeline({ type: 'all' }, q).length
       const ms = performance.now() - t0
@@ -160,6 +163,41 @@ describe('speed', () => {
       expect(ms).toBeLessThan(200)
     }
     expect(big.timeline({ type: 'all' }, { text: 'paris' })).toHaveLength(12_500)
+
+    // Filters that match (almost) everything: the slow case in the nightly run (#22). Time the whole
+    // trip to the UI: query, pack, copy between processes (the same V8 serializer as Electron IPC), unpack.
+    const broad = [{}, { kind: 'photo' as const }, { from: '2015-01-01' }]
+    for (const q of broad) {
+      const trip = () => unpackTimeline(deserialize(serialize(big.timelinePacked({ type: 'all' }, q))) as PackedTimeline)
+      trip() // warm up
+      big.setFavorite([all[0]], broad.indexOf(q) % 2 === 0) // a change, so the timeline isn't reused
+      const t0 = performance.now()
+      const n = trip().length
+      const ms = performance.now() - t0
+      console.log(`${JSON.stringify(q)}: ${n} results to the UI in ${ms.toFixed(1)} ms`)
+      expect(n).toBeGreaterThan(40_000)
+      expect(ms).toBeLessThan(100)
+    }
     big.close()
   }, 120_000)
+})
+
+describe('timeline reuse', () => {
+  it('reuses an unchanged timeline, and never a stale one', () => {
+    const db = new LibraryDb(':memory:')
+    const f = db.addFolder('/p')
+    db.upsertMedia(f.id, '/p/a.jpg', 1, 1, meta('2020-01-01T00:00:00.000'))
+    const first = db.timelinePacked()
+    expect(db.timelinePacked()).toBe(first) // same object: nothing changed
+    db.upsertMedia(f.id, '/p/b.jpg', 1, 1, meta('2021-01-01T00:00:00.000'))
+    expect(db.timelinePacked().ids).toHaveLength(2)
+    const [id] = db.timelinePacked().ids
+    db.setFavorite([id], true)
+    expect(db.timeline()[0][4]).toBe(1)
+    db.addTag([id], 'trip')
+    expect(db.timeline({ type: 'all' }, { text: 'trip' })).toHaveLength(1)
+    db.removeFolder(f.id)
+    expect(db.timeline()).toHaveLength(0)
+    db.close()
+  })
 })
