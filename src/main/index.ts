@@ -16,6 +16,9 @@ import { extensionOf } from '@shared/media'
 import { cleanName, folderProblem, type AddFoldersResult, type LibraryFilter } from '@shared/library'
 import { cleanQuery } from '@shared/query'
 import { placeIndex } from './library/places'
+import { AiController } from './ai/controller'
+import { ModelStore } from './ai/models'
+import { activeManifest } from './ai/manifest'
 
 // Thumbnails are served to the UI from this custom scheme (must be registered before ready).
 protocol.registerSchemesAsPrivileged([
@@ -40,6 +43,10 @@ placeIndex()
     if (filled) broadcast(IPC.libraryChanged)
   })
   .catch((e) => log.error('place names unavailable', e))
+
+// AI: on by default only with a graphics card; the model downloads the first time AI is on.
+const ai = new AiController(settings, new ModelStore(join(app.getPath('userData'), 'models'), activeManifest()))
+ai.on('status', (s) => broadcast(IPC.aiStatusChanged, s))
 
 // The HEIC worker file sits next to this one; packaged apps keep it outside app.asar.
 const heic = createHeicWorker(join(__dirname, 'heic-worker.js').replace(`app.asar${sep}`, `app.asar.unpacked${sep}`))
@@ -106,7 +113,18 @@ function createWindow() {
 }
 
 ipcMain.handle(IPC.getSettings, () => settings.get())
-ipcMain.handle(IPC.updateSettings, (_e, patch: unknown) => settings.update(patch))
+ipcMain.handle(IPC.updateSettings, (_e, patch: unknown) => {
+  // AI on/off goes through ai:set-enabled, which also starts or stops the download.
+  const rest = typeof patch === 'object' && patch ? { ...(patch as Record<string, unknown>) } : {}
+  delete rest.ai
+  return settings.update(rest)
+})
+ipcMain.handle(IPC.aiStatus, () => ai.status())
+ipcMain.handle(IPC.aiSetEnabled, (_e, on: unknown) => {
+  if (typeof on === 'boolean') ai.setEnabled(on)
+  return ai.status()
+})
+ipcMain.handle(IPC.aiRetry, () => ai.retry())
 ipcMain.handle(IPC.getAppInfo, (): AppInfo => ({
   name: app.getName(),
   version: app.getVersion(),
@@ -209,6 +227,13 @@ app.whenReady().then(() => {
   library.start()
   telemetry.track('app.started')
   initAutoUpdates(settings)
+  // Tests can pretend there is (1) or isn't (0) a graphics card.
+  const fakeGpu = process.env.MIMO_TEST_GPU
+  const gpuInfo = fakeGpu ? Promise.resolve({ gpuDevice: fakeGpu === '1' ? [{ vendorId: 0x10de, deviceId: 1 }] : [] }) : app.getGPUInfo('basic')
+  gpuInfo.then((info) => ai.start(info)).catch((e) => {
+    log.warn('graphics card check failed', e)
+    ai.start(null)
+  })
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })

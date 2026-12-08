@@ -1,0 +1,103 @@
+/** AI model files and status, shared by the main process and the UI. */
+
+/** One file of a model, downloaded from a fixed URL and checked against a fixed SHA-256. */
+export interface ModelFile {
+  /** Plain file name inside the model's folder. */
+  name: string
+  url: string
+  sha256: string
+  size: number
+}
+
+export interface ModelManifest {
+  /** Folder name for the model, e.g. "clip-vit-b32-q8". */
+  id: string
+  /** Bump when the files change, so old embeddings get rebuilt. */
+  version: number
+  files: ModelFile[]
+  /** Shown in Settings → About. */
+  credit: string
+}
+
+export type ModelState =
+  | 'off' // AI is turned off
+  | 'unavailable' // this version of the app has no model yet
+  | 'missing' // not downloaded yet
+  | 'downloading'
+  | 'ready'
+  | 'error'
+
+export interface AiStatus {
+  enabled: boolean
+  /** null if the graphics card check hasn't run. */
+  gpuFound: boolean | null
+  state: ModelState
+  /** Download progress in bytes. */
+  received: number
+  total: number
+  /** Plain-language reason, when state is 'error'. */
+  error?: string
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/**
+ * Checks an untrusted manifest. File names must be plain names (no folders), URLs must be https
+ * (or http on this computer, for tests), and every file needs a SHA-256 and a size.
+ */
+export function parseManifest(raw: unknown): ModelManifest | null {
+  if (!isRecord(raw) || !Array.isArray(raw.files) || raw.files.length === 0) return null
+  const plainName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/
+  if (typeof raw.id !== 'string' || !plainName.test(raw.id)) return null
+  if (!Number.isInteger(raw.version) || (raw.version as number) < 1) return null
+  const files: ModelFile[] = []
+  for (const f of raw.files) {
+    if (!isRecord(f)) return null
+    const { name, url, sha256, size } = f
+    if (typeof name !== 'string' || !plainName.test(name) || name.endsWith('.part')) return null
+    if (typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256)) return null
+    if (!Number.isSafeInteger(size) || (size as number) <= 0) return null
+    if (typeof url !== 'string' || !allowedUrl(url)) return null
+    if (files.some((x) => x.name === name)) return null
+    files.push({ name, url, sha256, size: size as number })
+  }
+  return { id: raw.id, version: raw.version as number, files, credit: typeof raw.credit === 'string' ? raw.credit : '' }
+}
+
+function allowedUrl(url: string): boolean {
+  try {
+    const u = new URL(url)
+    return u.protocol === 'https:' || (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost'))
+  } catch {
+    return false
+  }
+}
+
+/** PCI vendor ids of real graphics hardware that DirectML can use. */
+const GPU_VENDORS = new Set([
+  0x10de, // NVIDIA
+  0x1002, // AMD
+  0x1022, // AMD
+  0x8086, // Intel
+  0x5143, // Qualcomm
+  0x4d4f4351 // Qualcomm (ACPI id on Windows on Arm)
+])
+
+/**
+ * Whether Electron's app.getGPUInfo('basic') reports a real graphics card. Software renderers
+ * (Microsoft Basic Render Driver, SwiftShader) and virtual machine adapters don't count.
+ */
+export function hasUsableGpu(info: unknown): boolean {
+  if (!isRecord(info) || !Array.isArray(info.gpuDevice)) return false
+  return info.gpuDevice.some((d) => isRecord(d) && typeof d.vendorId === 'number' && GPU_VENDORS.has(d.vendorId))
+}
+
+/** Explains the AI setting in Settings. */
+export function aiReason(s: Pick<AiStatus, 'enabled' | 'gpuFound'>): string {
+  if (s.gpuFound === false) {
+    return s.enabled
+      ? 'No graphics card was found, so AI runs on the processor. It works, but indexing is slower.'
+      : 'AI is off because no graphics card was found. You can turn it on: it runs on the processor, more slowly.'
+  }
+  return s.enabled ? 'AI runs on your graphics card, on this computer. Your photos never leave it.' : 'AI is off.'
+}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { applySettingsPatch, type Settings } from '@shared/settings'
 import { isPrerelease } from '@shared/updates'
+import { AiSettings } from './AiSettings'
 import { FoldersSettings } from './FoldersSettings'
 import type { LibraryState } from './useLibrary'
 
@@ -44,6 +45,7 @@ export function SettingsPanel({ lib }: { lib: LibraryState }) {
         />
         Send crash reports
       </label>
+      <AiSettings />
       <h2>Updates</h2>
       <label>
         Update channel{' '}

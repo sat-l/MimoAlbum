@@ -10,11 +10,18 @@ export interface Settings {
   updates: {
     channel: UpdateChannel
   }
+  ai: {
+    /** null until the first launch decides it from the graphics card; after that, the user's choice. */
+    enabled: boolean | null
+    /** Whether a usable graphics card was found when the default was decided. */
+    gpuFound: boolean | null
+  }
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   telemetry: { usage: false, crashReports: false },
-  updates: { channel: 'stable' }
+  updates: { channel: 'stable' },
+  ai: { enabled: null, gpuFound: null }
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -28,6 +35,8 @@ export function normalizeSettings(raw: unknown, base: Settings = DEFAULT_SETTING
   const r = isRecord(raw) ? raw : {}
   const t = isRecord(r.telemetry) ? r.telemetry : {}
   const u = isRecord(r.updates) ? r.updates : {}
+  const a = isRecord(r.ai) ? r.ai : {}
+  const boolOrNull = (v: unknown, fallback: boolean | null) => (typeof v === 'boolean' || v === null ? v : fallback)
   return {
     telemetry: {
       usage: typeof t.usage === 'boolean' ? t.usage : base.telemetry.usage,
@@ -35,6 +44,10 @@ export function normalizeSettings(raw: unknown, base: Settings = DEFAULT_SETTING
     },
     updates: {
       channel: u.channel === 'beta' || u.channel === 'stable' ? u.channel : base.updates.channel
+    },
+    ai: {
+      enabled: boolOrNull(a.enabled, base.ai.enabled),
+      gpuFound: boolOrNull(a.gpuFound, base.ai.gpuFound)
     }
   }
 }
@@ -44,7 +57,8 @@ export function applySettingsPatch(current: Settings, patch: unknown): Settings 
   const p = isRecord(patch) ? patch : {}
   const merged = {
     telemetry: { ...current.telemetry, ...(isRecord(p.telemetry) ? p.telemetry : {}) },
-    updates: { ...current.updates, ...(isRecord(p.updates) ? p.updates : {}) }
+    updates: { ...current.updates, ...(isRecord(p.updates) ? p.updates : {}) },
+    ai: { ...current.ai, ...(isRecord(p.ai) ? p.ai : {}) }
   }
   return normalizeSettings(merged, current)
 }

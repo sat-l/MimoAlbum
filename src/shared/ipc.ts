@@ -1,4 +1,5 @@
 import type { Settings } from './settings'
+import type { AiStatus } from './ai'
 import type { AddFoldersResult, Album, LibraryFilter, LibraryFolder, LibraryStats, MediaDetail, MediaSummary, PackedTimeline, ScanProgress, Tag } from './library'
 import type { Camera, LibraryQuery } from './query'
 
@@ -28,6 +29,10 @@ export const IPC = {
   libraryShowInFolder: 'library:show-in-folder',
   libraryCancel: 'library:cancel',
   libraryRescan: 'library:rescan',
+  aiStatus: 'ai:status',
+  aiSetEnabled: 'ai:set-enabled',
+  aiRetry: 'ai:retry',
+  aiStatusChanged: 'ai:status-changed',
   // Events from main to the UI
   libraryProgress: 'library:progress',
   libraryChanged: 'library:changed'
@@ -81,6 +86,15 @@ export interface MimoApi {
     delete(id: number): Promise<void>
     add(albumId: number, ids: number[]): Promise<void>
     remove(albumId: number, ids: number[]): Promise<void>
+  }
+  ai: {
+    status(): Promise<AiStatus>
+    /** Turns AI on (starting the model download if needed) or off. */
+    setEnabled(on: boolean): Promise<AiStatus>
+    /** Tries the model download again after an error. */
+    retry(): Promise<void>
+    /** Fires when the AI status or download progress changes. Returns an unsubscribe function. */
+    onStatus(cb: (s: AiStatus) => void): () => void
   }
   tags: {
     list(): Promise<Tag[]>

@@ -16,9 +16,19 @@ describe('normalizeSettings', () => {
     const s = normalizeSettings({
       telemetry: { usage: true, crashReports: 'yes' },
       updates: { channel: 'nightly' },
+      ai: { enabled: 'yes', gpuFound: true },
       extra: 1
     })
-    expect(s).toEqual({ telemetry: { usage: true, crashReports: false }, updates: { channel: 'stable' } })
+    expect(s).toEqual({
+      telemetry: { usage: true, crashReports: false },
+      updates: { channel: 'stable' },
+      ai: { enabled: null, gpuFound: true }
+    })
+  })
+
+  it('starts with AI undecided, so the first launch can check for a graphics card', () => {
+    expect(normalizeSettings({}).ai).toEqual({ enabled: null, gpuFound: null })
+    expect(normalizeSettings({ ai: { enabled: false, gpuFound: false } }).ai).toEqual({ enabled: false, gpuFound: false })
   })
 })
 
