@@ -13,9 +13,10 @@ edited videos. There is **no backend in v0.x**: user media never leaves the mach
 - `src/main/thumbs/`: thumbnails (sharp; HEIC via heic-decode in a worker thread; video frames via bundled ffmpeg), served to the UI as `mimo-thumb://item/<id>`. Full-size media (with Range support for video seeking) is served as `mimo-media://item/<id>`; both only serve library items by id.
 - Native/binary deps must be listed under `asarUnpack` in `electron-builder.yml`.
 - `tests/unit/`: Vitest, for pure logic. `tests/e2e/`: Playwright driving the real Electron app.
-- `tests/fixtures/media/`: tiny generated test media + `expected.json`. Regenerate with
-  `python3 scripts/generate_media_fixtures.py` (needs Pillow, pillow-heif, ffmpeg). Never commit
-  third-party photos; add new cases to the generator instead.
+- `tests/fixtures/`: tiny generated test media (`media/`: formats and metadata; `edge/`: orientations
+  1-8, nested folders, duplicates, Unicode names), each with an `expected.json`. See its README.
+  Regenerate with `python3 scripts/generate_media_fixtures.py` (needs Pillow, pillow-heif, ffmpeg).
+  Never commit third-party photos; add new cases to the generator instead.
 
 ## Commands
 - `npm run check`: typecheck + lint + unit tests. Run before every commit.
