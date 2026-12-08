@@ -4,7 +4,7 @@ import { dirname } from 'node:path'
 import type { MediaMetadata } from '@shared/media'
 import type { Album, LibraryFilter, LibraryFolder, LibraryStats, MediaDetail, MediaSummary, PackedTimeline, Tag, TimelineEntry } from '@shared/library'
 import { packTimeline, pickTimeline, unpackTimeline } from '@shared/library'
-import { rankResults } from '@shared/semantic'
+import { rankResults, rankSimilar } from '@shared/semantic'
 import { basename, dirname as parentDir } from 'node:path'
 import type { ThumbSource } from '../thumbs/thumbnailer'
 import { cameraLabel, foldText, likePattern, searchWords, type Camera, type LibraryQuery } from '@shared/query'
@@ -276,6 +276,13 @@ export class LibraryDb {
    * text (null when AI isn't available: then this is the classic word search). Filters still apply.
    */
   searchPacked(filter: LibraryFilter, query: LibraryQuery, score: ((id: number) => number | undefined) | null): PackedTimeline {
+    if (query.similarTo !== undefined) {
+      const { similarTo, ...rest } = query
+      const candidates = this.timelinePacked(filter, rest)
+      // Without AI (or before this photo is indexed) there's nothing to compare: just the photo itself.
+      const rows = score ? rankSimilar(candidates.ids, score, similarTo) : [...candidates.ids].flatMap((id, i) => (id === similarTo ? [i] : []))
+      return pickTimeline(candidates, rows, true)
+    }
     if (!score || !searchWords(query.text).length) return this.timelinePacked(filter, query)
     const candidates = this.timelinePacked(filter, { ...query, text: undefined })
     const words = new Set(this.timelinePacked(filter, query).ids)

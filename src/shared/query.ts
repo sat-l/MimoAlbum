@@ -14,6 +14,8 @@ export interface LibraryQuery {
   tagId?: number
   /** Exact camera label, as listed by `cameras()`. */
   camera?: string
+  /** Photos that look like this item (needs AI), best first. Other filters still apply; text is ignored. */
+  similarTo?: number
 }
 
 export interface Camera {
@@ -63,6 +65,10 @@ export function cleanQuery(input: unknown): LibraryQuery {
   if (isId(q.albumId)) out.albumId = q.albumId
   if (isId(q.tagId)) out.tagId = q.tagId
   if (typeof q.camera === 'string' && q.camera.trim()) out.camera = q.camera.slice(0, 200)
+  if (isId(q.similarTo)) {
+    out.similarTo = q.similarTo
+    delete out.text
+  }
   return out
 }
 

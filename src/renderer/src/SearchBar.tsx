@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { LibraryFilter } from '@shared/library'
+import { thumbUrl } from '@shared/ipc'
 import { isEmptyQuery, type LibraryQuery } from '@shared/query'
 import type { LibraryState } from './useLibrary'
 
@@ -8,10 +9,12 @@ interface Props {
   filter: LibraryFilter
   query: LibraryQuery
   onQuery: (q: LibraryQuery) => void
+  /** Leaves Find similar, back to the search the user had before. */
+  onExitSimilar?: () => void
 }
 
 /** Search box + filters. Text is debounced; the other controls apply at once. Ctrl+F focuses the box. */
-export function SearchBar({ lib, filter, query, onQuery }: Props) {
+export function SearchBar({ lib, filter, query, onQuery, onExitSimilar }: Props) {
   const [text, setText] = useState(query.text ?? '')
   const input = useRef<HTMLInputElement>(null)
   const latest = useRef(query)
@@ -22,7 +25,7 @@ export function SearchBar({ lib, filter, query, onQuery }: Props) {
 
   useEffect(() => {
     if (text === (latest.current.text ?? '')) return
-    const t = setTimeout(() => onQuery({ ...latest.current, text: text || undefined }), 150)
+    const t = setTimeout(() => onQuery({ ...latest.current, text: text || undefined, similarTo: undefined }), 150)
     return () => clearTimeout(t)
   }, [text, onQuery])
 
@@ -43,6 +46,13 @@ export function SearchBar({ lib, filter, query, onQuery }: Props) {
 
   return (
     <div className="search-bar" role="search" data-testid="search-bar">
+      {query.similarTo !== undefined && (
+        <span className="chip similar-chip" data-testid="similar-chip" data-id={query.similarTo}>
+          <img src={thumbUrl(query.similarTo)} alt="" />
+          Photos like this one
+          <button aria-label="Back" title="Back to where you were" onClick={onExitSimilar} data-testid="similar-clear">✕</button>
+        </span>
+      )}
       <input
         ref={input}
         type="search"

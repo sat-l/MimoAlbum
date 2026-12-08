@@ -10,6 +10,28 @@ export const MARGIN = 0.06
 /** Items whose place, camera, tag or album matches the words rank this much higher. */
 export const WORD_BONUS = 0.05
 
+/** Photos at least this alike show in Find similar (same CLIP image space: copies and bursts are ~0.95+). */
+export const MIN_SIMILAR = 0.75
+/** Find similar shows at most this many. */
+export const MAX_SIMILAR = 500
+
+/**
+ * Positions of the items that look like item `source`, best first: the source itself, then
+ * near-duplicates, then the rest above MIN_SIMILAR.
+ */
+export function rankSimilar(ids: ArrayLike<number>, score: (id: number) => number | undefined, source: number): number[] {
+  const scored: [number, number][] = []
+  for (let i = 0; i < ids.length; i++) {
+    if (ids[i] === source) {
+      scored.push([i, Infinity])
+      continue
+    }
+    const s = score(ids[i])
+    if (s !== undefined && s >= MIN_SIMILAR) scored.push([i, s])
+  }
+  return scored.sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, MAX_SIMILAR).map((x) => x[0])
+}
+
 /**
  * Positions of the items to show, best first.
  * - ids: items that pass the other filters, newest first (ties keep this order).
