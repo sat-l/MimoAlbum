@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react'
 import { applySettingsPatch, type Settings } from '@shared/settings'
+import { isPrerelease } from '@shared/updates'
 import { FoldersSettings } from './FoldersSettings'
 import type { LibraryState } from './useLibrary'
 
 export function SettingsPanel({ lib }: { lib: LibraryState }) {
   const [settings, setSettings] = useState<Settings | null>(null)
+  const [version, setVersion] = useState<string | null>(null)
 
   useEffect(() => {
     window.mimo.getSettings().then(setSettings)
+    window.mimo.getAppInfo().then((i) => setVersion(i.version))
   }, [])
 
   if (!settings) return null
@@ -53,6 +56,11 @@ export function SettingsPanel({ lib }: { lib: LibraryState }) {
           <option value="beta">Beta (early features)</option>
         </select>
       </label>
+      {version && isPrerelease(version) && (
+        <p className="muted" data-testid="update-channel-note">
+          This is a beta version, so it gets beta updates whatever you pick here. It moves to a stable version once a newer one is out.
+        </p>
+      )}
       <h2>About</h2>
       <p className="muted" data-testid="credits">
         Place names come from GeoNames (geonames.org), licensed CC BY 4.0, and are looked up on this computer.

@@ -35,6 +35,7 @@ test('privacy settings default to off and persist across restarts', async () => 
   await expect(win.getByTestId('opt-crash')).not.toBeChecked()
 
   await win.getByTestId('opt-usage').check()
+  await expect(win.getByTestId('update-channel-note')).toHaveCount(0) // a stable version: the setting decides
   await win.getByTestId('update-channel').selectOption('beta')
   await expect(win.getByTestId('update-channel')).toHaveValue('beta')
 
