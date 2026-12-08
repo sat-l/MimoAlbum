@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import type { EngineKind, EngineReply } from './engine-core'
+import { imageTensor } from './preprocess'
 
 /** The two ends of a message channel to the AI process: Electron's UtilityProcess fits it. */
 export interface EngineProcess {
@@ -61,9 +62,14 @@ export class AiEngine extends EventEmitter {
     proc?.kill()
   }
 
-  /** Image file paths or image bytes; one embedding (length 1) per input. */
-  embedImages(inputs: (string | Uint8Array)[]): Promise<Float32Array[]> {
-    return this.call({ op: 'images', inputs }) as Promise<Float32Array[]>
+  /**
+   * Image file paths or image bytes; one embedding (length 1) per input. Images are prepared
+   * here, in the calling process, so the AI process never loads sharp (see preprocess.ts).
+   */
+  async embedImages(inputs: (string | Uint8Array)[]): Promise<Float32Array[]> {
+    if (!this.proc) throw new Error('the AI is not running')
+    const tensors = await Promise.all(inputs.map((i) => imageTensor(typeof i === 'string' ? i : Buffer.from(i.buffer, i.byteOffset, i.byteLength))))
+    return (await this.call({ op: 'images', tensors })) as Float32Array[]
   }
 
   embedText(text: string): Promise<Float32Array> {

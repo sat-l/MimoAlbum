@@ -1,12 +1,12 @@
 import { join } from 'node:path'
 import { ClipTokenizer } from '@shared/clip-tokenizer'
-import { Clip } from './clip'
+import { Clip, TENSOR_LENGTH } from './clip'
 
 /** Messages to the AI process. Everything arriving here is checked before use. */
 export type EngineRequest =
   | { id: number; op: 'load'; dir: string; gpu: boolean }
-  /** Each input is an image file path or the bytes of an image (e.g. a video frame). */
-  | { id: number; op: 'images'; inputs: (string | Uint8Array)[] }
+  /** Images already prepared by preprocess.imageTensor (3 x 224 x 224 numbers each). */
+  | { id: number; op: 'images'; tensors: Float32Array[] }
   | { id: number; op: 'text'; text: string }
 
 export type EngineReply =
@@ -18,9 +18,7 @@ export type EngineKind = 'gpu' | 'cpu'
 /** Most images in one request, and the longest text, path and search allowed. */
 export const MAX_BATCH = 32
 const MAX_PATH = 4096
-const MAX_IMAGE_BYTES = 32 * 1024 * 1024
-const validInput = (v: unknown) =>
-  (typeof v === 'string' && v.length > 0 && v.length <= MAX_PATH) || (v instanceof Uint8Array && v.length > 0 && v.length <= MAX_IMAGE_BYTES)
+const validTensor = (v: unknown) => v instanceof Float32Array && v.length === TENSOR_LENGTH && v.every(Number.isFinite)
 const MAX_TEXT = 1000
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
@@ -50,9 +48,9 @@ export class EngineCore {
     }
     if (!this.clip) throw new Error('the AI model is not loaded')
     if (req.op === 'images') {
-      const inputs = req.inputs
-      if (!Array.isArray(inputs) || inputs.length > MAX_BATCH || !inputs.every(validInput)) throw new Error('bad request')
-      return this.clip.embedImages((inputs as (string | Uint8Array)[]).map((i) => (typeof i === 'string' ? i : Buffer.from(i.buffer, i.byteOffset, i.byteLength))))
+      const tensors = req.tensors
+      if (!Array.isArray(tensors) || tensors.length > MAX_BATCH || !tensors.every(validTensor)) throw new Error('bad request')
+      return this.clip.embedImages(tensors as Float32Array[])
     }
     if (req.op === 'text') {
       if (typeof req.text !== 'string' || req.text.length > MAX_TEXT) throw new Error('bad request')
