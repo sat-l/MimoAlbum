@@ -159,12 +159,25 @@ export function unpackTimeline(p: PackedTimeline): TimelineEntry[] {
   return out
 }
 
+/** A person: faces grouped by who they are. */
+export interface Person {
+  id: number
+  /** null until the user names them. */
+  name: string | null
+  /** Photos they are in. */
+  photos: number
+  /** Their clearest face, for their picture (faceUrl). */
+  faceId: number
+}
+
 /** Which part of the library the grid shows. */
 export type LibraryFilter =
   | { type: 'all' }
   | { type: 'favorites' }
   | { type: 'album'; id: number }
   | { type: 'tag'; id: number }
+  /** Photos of one person (faces, #28). */
+  | { type: 'person'; id: number }
 
 export interface Album {
   id: number

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AddFoldersResult, Album, LibraryFilter, LibraryFolder, LibraryStats, ScanProgress, Tag, TimelineEntry } from '@shared/library'
+import type { AddFoldersResult, Album, LibraryFilter, LibraryFolder, LibraryStats, Person, ScanProgress, Tag, TimelineEntry } from '@shared/library'
 import { unpackTimeline } from '@shared/library'
 import type { Camera, LibraryQuery } from '@shared/query'
 
@@ -14,6 +14,7 @@ export function useLibrary(filter: LibraryFilter, query: LibraryQuery = {}) {
   const [ranked, setRanked] = useState(false)
   const [albums, setAlbums] = useState<Album[]>([])
   const [tags, setTags] = useState<Tag[]>([])
+  const [people, setPeople] = useState<Person[]>([])
   const [cameras, setCameras] = useState<Camera[]>([])
   /** How long the last timeline query took, end to end (for the speed test and diagnostics). */
   const [queryMs, setQueryMs] = useState<{ ms: number; seq: number } | null>(null)
@@ -48,6 +49,21 @@ export function useLibrary(filter: LibraryFilter, query: LibraryQuery = {}) {
     setLoaded(true)
   }, [filterKey])
 
+  // People change as faces are found in the background: reload them (and a person's photos) then.
+  useEffect(() => {
+    const load = () => window.mimo.people.list().then(setPeople)
+    load()
+    const offLibrary = window.mimo.library.onChanged(load)
+    const offPeople = window.mimo.people.onChanged(() => {
+      load()
+      if (filterKey.includes('"person"')) refresh()
+    })
+    return () => {
+      offLibrary()
+      offPeople()
+    }
+  }, [refresh, filterKey])
+
   useEffect(() => {
     refresh()
     const offChanged = window.mimo.library.onChanged(refresh)
@@ -81,7 +97,7 @@ export function useLibrary(filter: LibraryFilter, query: LibraryQuery = {}) {
     refresh()
   }, [refresh])
 
-  return { folders, stats, progress, loaded, timeline, ranked, albums, tags, cameras, queryMs, importFailures, dismissImportFailures, addFolder, removeFolder, cancel: window.mimo.library.cancelScan, refresh }
+  return { folders, stats, progress, loaded, timeline, ranked, albums, tags, people, cameras, queryMs, importFailures, dismissImportFailures, addFolder, removeFolder, cancel: window.mimo.library.cancelScan, refresh }
 }
 
 export type LibraryState = ReturnType<typeof useLibrary>

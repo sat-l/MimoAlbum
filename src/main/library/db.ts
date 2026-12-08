@@ -2,14 +2,16 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { MediaMetadata } from '@shared/media'
-import type { Album, LibraryFilter, LibraryFolder, LibraryStats, MediaDetail, MediaSummary, PackedTimeline, Tag, TimelineEntry } from '@shared/library'
+import type { Album, LibraryFilter, LibraryFolder, LibraryStats, MediaDetail, MediaSummary, PackedTimeline, Person, Tag, TimelineEntry } from '@shared/library'
 import { packTimeline, pickTimeline, unpackTimeline } from '@shared/library'
 import { rankResults, rankSimilar } from '@shared/semantic'
+import { MIN_FACES_SHOWN, groupFaces, packSum, unpackSum } from '@shared/people'
+import { dequantize } from '@shared/vectors'
 import { basename, dirname as parentDir } from 'node:path'
 import type { ThumbSource } from '../thumbs/thumbnailer'
 import { cameraLabel, foldText, likePattern, searchWords, type Camera, type LibraryQuery } from '@shared/query'
 
-const SCHEMA_VERSION = 5
+const SCHEMA_VERSION = 6
 
 /** Identifies the version of a file an embedding was made from (size and whole milliseconds). */
 const sourceKey = (size: number, mtimeMs: number) => `${size}|${Math.round(mtimeMs)}`
@@ -171,6 +173,20 @@ export class LibraryDb {
         CREATE INDEX faces_media ON faces(media_id);
       `)
     }
+    if (version < 6) {
+      // People (#28): faces grouped by who they are. sum = the sum of the person's face embeddings
+      // (float32), count = how many; their average is what new faces are compared with.
+      this.db.exec(`
+        CREATE TABLE people (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT,
+          sum BLOB NOT NULL,
+          count INTEGER NOT NULL
+        );
+        ALTER TABLE faces ADD COLUMN person_id INTEGER REFERENCES people(id) ON DELETE SET NULL;
+        CREATE INDEX faces_person ON faces(person_id);
+      `)
+    }
     this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
   }
 
@@ -328,6 +344,10 @@ export class LibraryDb {
         where.push('id IN (SELECT media_id FROM album_items WHERE album_id = ?)')
         args.push(albumId)
       }
+    }
+    if (filter.type === 'person') {
+      where.push('id IN (SELECT media_id FROM faces WHERE person_id = ?)')
+      args.push(filter.id)
     }
     for (const tagId of [filter.type === 'tag' ? filter.id : null, query.tagId]) {
       if (tagId) {
@@ -589,9 +609,67 @@ export class LibraryDb {
     return this.stmt('SELECT id, x, y, w, h, score, vec FROM faces WHERE media_id = ? ORDER BY w * h DESC').all(mediaId) as unknown as (StoredFace & { id: number })[]
   }
 
-  /** Deletes everything about faces (faces turned off, or Clear AI data). */
+  /** Deletes everything about faces, people included (faces turned off, or Clear AI data). */
   clearFaces() {
-    this.db.exec('DELETE FROM faces; DELETE FROM face_scans;')
+    this.db.exec('DELETE FROM faces; DELETE FROM face_scans; DELETE FROM people;')
+  }
+
+  // ---- People --------------------------------------------------------------------------------
+
+  /**
+   * Puts faces not yet with anyone with a person (see shared/people.ts), newest photos first.
+   * People left without faces (their photos changed or went) and without a name are removed.
+   * Returns how many faces were grouped.
+   */
+  groupFaces(limit = 2000): number {
+    const faces = (this.stmt(
+      `SELECT f.id, f.vec FROM faces f JOIN media m ON m.id = f.media_id
+       WHERE f.person_id IS NULL ORDER BY m.sort_key DESC, m.id DESC, f.id LIMIT ?`
+    ).all(limit) as { id: number; vec: Uint8Array }[]).map((f) => ({ id: f.id, vec: dequantize(f.vec) }))
+    this.transaction(() => {
+      this.db.exec(
+        `DELETE FROM people WHERE name IS NULL AND NOT EXISTS (SELECT 1 FROM faces WHERE person_id = people.id)`
+      )
+      if (!faces.length) return
+      const people = (this.stmt('SELECT id, sum, count FROM people').all() as { id: number; sum: Uint8Array; count: number }[])
+        .map((p) => ({ id: p.id, sum: unpackSum(p.sum), count: p.count }))
+      const g = groupFaces(people, faces)
+      const setPerson = this.stmt('UPDATE faces SET person_id = ? WHERE id = ?')
+      const update = this.stmt('UPDATE people SET sum = ?, count = ? WHERE id = ?')
+      const create = this.stmt('INSERT INTO people (sum, count) VALUES (?, ?)')
+      for (const [face, person] of g.joined) setPerson.run(person, face)
+      for (const p of g.updated) update.run(packSum(p.sum), p.count, p.id)
+      for (const p of g.created) {
+        const id = Number(create.run(packSum(p.sum), p.faces.length).lastInsertRowid)
+        for (const face of p.faces) setPerson.run(id, face)
+      }
+    })
+    return faces.length
+  }
+
+  /** People worth showing (MIN_FACES_SHOWN faces, or named), most photos first. */
+  people(): Person[] {
+    return this.stmt(
+      `SELECT p.id, p.name, COUNT(DISTINCT f.media_id) AS photos,
+         (SELECT c.id FROM faces c WHERE c.person_id = p.id ORDER BY c.score * c.w * c.h DESC, c.id LIMIT 1) AS faceId
+       FROM people p JOIN faces f ON f.person_id = p.id
+       GROUP BY p.id
+       HAVING p.name IS NOT NULL OR COUNT(f.id) >= ?
+       ORDER BY photos DESC, p.id`
+    ).all(MIN_FACES_SHOWN) as unknown as Person[]
+  }
+
+  person(id: number): Person | null {
+    return this.people().find((p) => p.id === id) ?? null
+  }
+
+  /** Where a face is, for its picture: the photo and the box (fractions of the photo). */
+  faceBox(faceId: number): { src: ThumbSource; x: number; y: number; w: number; h: number } | null {
+    const r = this.stmt('SELECT media_id, x, y, w, h FROM faces WHERE id = ?').get(faceId) as
+      | { media_id: number; x: number; y: number; w: number; h: number }
+      | undefined
+    const src = r ? this.thumbSource(r.media_id) : null
+    return r && src ? { src, x: r.x, y: r.y, w: r.w, h: r.h } : null
   }
 
   /** Deletes the AI index (Settings → Clear AI data). */

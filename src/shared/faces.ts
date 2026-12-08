@@ -165,3 +165,16 @@ export function detectorInput(rgb: Uint8Array, width: number, height: number): F
   }
   return out
 }
+
+/**
+ * The square to cut for a face's picture, in pixels of an image width x height: the face box
+ * (fractions) with some room around it, moved (not cut) to stay inside the image.
+ */
+export function faceSquare(box: { x: number; y: number; w: number; h: number }, width: number, height: number, room = 1.8) {
+  const side = Math.max(1, Math.min(width, height, Math.round(Math.max(box.w * width, box.h * height) * room)))
+  const cx = (box.x + box.w / 2) * width
+  const cy = (box.y + box.h / 2) * height
+  const left = Math.round(Math.min(Math.max(cx - side / 2, 0), width - side))
+  const top = Math.round(Math.min(Math.max(cy - side / 2, 0), height - side))
+  return { left, top, width: side, height: side }
+}

@@ -15,6 +15,12 @@ describe('viewGone', () => {
     expect(viewGone({ type: 'tag', id: 3 }, ids([], [3]), ids([], []))).toBe(true)
     expect(viewGone({ type: 'tag', id: 3 }, ids([], [3]), ids([], [3]))).toBe(false)
   })
+  it('leaves a person who is gone (faces turned off), but not one still loading', () => {
+    const people = (ps: number[]) => ({ ...ids([]), people: new Set(ps) })
+    expect(viewGone({ type: 'person', id: 4 }, people([4]), people([]))).toBe(true)
+    expect(viewGone({ type: 'person', id: 4 }, people([]), people([]))).toBe(false)
+    expect(viewGone({ type: 'person', id: 4 }, people([4]), people([4]))).toBe(false)
+  })
   it('never leaves other views', () => {
     expect(viewGone({ type: 'favorites' }, ids([1]), ids([]))).toBe(false)
   })

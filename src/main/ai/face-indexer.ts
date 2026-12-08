@@ -12,12 +12,27 @@ export interface FaceIndexerDeps extends BackgroundOptions {
   find(img: RawImage): Promise<FoundFace[]>
   /** Which face models found them (manifest id and version). */
   model: string
+  /** After faces are saved, and at start: put new faces with people. */
+  group?(): void
 }
 
 /** Finds the faces in every photo (not videos) in the background, newest first. */
 export class FaceIndexer extends BackgroundIndexer {
   constructor(private readonly deps: FaceIndexerDeps) {
     super(deps, 'face indexing')
+  }
+
+  start() {
+    this.group()
+    super.start()
+  }
+
+  private group() {
+    try {
+      this.deps.group?.()
+    } catch (e) {
+      this.deps.log?.warn('faces: grouping failed', e)
+    }
   }
 
   protected counts() {
@@ -47,5 +62,6 @@ export class FaceIndexer extends BackgroundIndexer {
     }
     if (this.stopped || !this.deps.ready()) return
     this.deps.db.saveFaces(this.deps.model, rows)
+    this.group()
   }
 }

@@ -1,6 +1,6 @@
 import type { Settings } from './settings'
 import type { AiDiskUsage, AiStatus } from './ai'
-import type { AddFoldersResult, Album, LibraryFilter, LibraryFolder, LibraryStats, MediaDetail, MediaSummary, PackedTimeline, ScanProgress, Tag } from './library'
+import type { AddFoldersResult, Album, LibraryFilter, LibraryFolder, LibraryStats, MediaDetail, MediaSummary, PackedTimeline, Person, ScanProgress, Tag } from './library'
 import type { Camera, LibraryQuery } from './query'
 
 export const IPC = {
@@ -38,6 +38,8 @@ export const IPC = {
   aiSetFaces: 'ai:set-faces',
   aiDiskUsage: 'ai:disk-usage',
   aiClearData: 'ai:clear-data',
+  peopleList: 'people:list',
+  peopleChanged: 'people:changed',
   // Events from main to the UI
   libraryProgress: 'library:progress',
   libraryChanged: 'library:changed'
@@ -48,6 +50,9 @@ export const thumbUrl = (id: number) => `mimo-thumb://item/${id}`
 
 /** URL of an item's full-size photo (or a large preview for HEIC/RAW/TIFF) or its video file. */
 export const mediaUrl = (id: number) => `mimo-media://item/${id}`
+
+/** URL of a face's picture (a square around the face). */
+export const faceUrl = (faceId: number) => `mimo-thumb://face/${faceId}`
 
 export interface AppInfo {
   name: string
@@ -110,6 +115,12 @@ export interface MimoApi {
     activity(): void
     /** Fires when the AI status or download progress changes. Returns an unsubscribe function. */
     onStatus(cb: (s: AiStatus) => void): () => void
+  }
+  people: {
+    /** People worth showing, most photos first. */
+    list(): Promise<Person[]>
+    /** Fires when faces were grouped, or face data was deleted. Returns an unsubscribe function. */
+    onChanged(cb: () => void): () => void
   }
   tags: {
     list(): Promise<Tag[]>

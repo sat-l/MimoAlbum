@@ -94,7 +94,8 @@ export function LibraryView({ lib, filter, query, onQuery, onPrompt, onNavigate 
     [selection, ids]
   )
 
-  const title = filter.type === 'favorites' ? 'Favorites' : filter.type === 'album' ? album?.name ?? 'Album' : filter.type === 'tag' ? `# ${tag?.name ?? ''}` : 'Library'
+  const person = filter.type === 'person' ? lib.people.find((p) => p.id === filter.id) : undefined
+  const title = filter.type === 'person' ? person?.name ?? 'Unnamed person' : filter.type === 'favorites' ? 'Favorites' : filter.type === 'album' ? album?.name ?? 'Album' : filter.type === 'tag' ? `# ${tag?.name ?? ''}` : 'Library'
 
   const renameAlbum = () =>
     album &&
@@ -144,6 +145,7 @@ export function LibraryView({ lib, filter, query, onQuery, onPrompt, onNavigate 
             : plural(timeline.length, 'item')}
         </span>
         <div className="header-actions">
+          {filter.type === 'person' && <button onClick={() => onNavigate({ type: 'people' })} data-testid="back-to-people">← People</button>}
           {album && (
             <>
               <button onClick={renameAlbum} data-testid="album-rename">Rename</button>
