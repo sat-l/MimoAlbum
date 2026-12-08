@@ -10,7 +10,9 @@ export default defineConfig({
         input: {
           index: resolve('src/main/index.ts'),
           // Separate file so it can run as a worker thread.
-          'heic-worker': resolve('src/main/thumbs/heic-worker.ts')
+          'heic-worker': resolve('src/main/thumbs/heic-worker.ts'),
+          // Runs as an Electron utility process (see src/main/ai/engine.ts).
+          'ai-worker': resolve('src/main/ai/ai-worker.ts')
         }
       }
     }

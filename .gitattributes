@@ -1,0 +1,4 @@
+# Data files read byte-for-byte by the app: keep LF line endings on Windows checkouts too.
+src/main/ai/clip-merges.txt text eol=lf
+src/main/library/places.tsv text eol=lf
+*.onnx binary

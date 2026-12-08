@@ -42,3 +42,8 @@ Expected values are in `edge/expected.json`, keyed by path relative to `edge/`
 
 ## Not included
 - RAW files: MimoAlbum does not read RAW yet. Add CC0 samples from raw.pixls.us when RAW support is planned.
+
+## ai/
+Tiny stand-in CLIP models (`vision.onnx`, `text.onnx`; 8-number embeddings, 3 KB in total) with the same
+inputs and outputs as the real ones, so tests run the whole AI path without the 154 MB download.
+Regenerate with `node scripts/generate_ai_fixtures.mjs`.

@@ -27,3 +27,7 @@ installs and launches it as a smoke test. Pushing a tag such as `v0.1.0-beta.1` 
 ## Credits
 - Place names (offline, from photo GPS): [GeoNames](https://www.geonames.org), licensed
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Built by `scripts/build-places.mjs`.
+- Photo search: [CLIP ViT-B/32](https://github.com/openai/CLIP) by OpenAI (MIT licence), ONNX conversion by
+  [Xenova](https://huggingface.co/Xenova/clip-vit-base-patch32). Downloaded the first time AI is on and run on
+  this computer with [ONNX Runtime](https://onnxruntime.ai) (MIT licence). The tokenizer merges
+  (`src/main/ai/clip-merges.txt`) come from the same model.
