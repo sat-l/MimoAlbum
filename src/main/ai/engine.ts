@@ -58,8 +58,9 @@ export class AiEngine extends EventEmitter {
     proc?.kill()
   }
 
-  embedImages(paths: string[]): Promise<Float32Array[]> {
-    return this.call({ op: 'images', inputs: paths }) as Promise<Float32Array[]>
+  /** Image file paths or image bytes; one embedding (length 1) per input. */
+  embedImages(inputs: (string | Uint8Array)[]): Promise<Float32Array[]> {
+    return this.call({ op: 'images', inputs }) as Promise<Float32Array[]>
   }
 
   embedText(text: string): Promise<Float32Array> {

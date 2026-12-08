@@ -155,9 +155,19 @@ export class Thumbnailer {
     return resize(sharp(await readFile(src.path), { failOn: 'none', animated: false }).rotate(), variant)
   }
 
-  /** One frame, about 10% in (at most 1 s), already rotated by ffmpeg. */
-  private videoFrame(src: ThumbSource): Promise<Buffer> {
-    const at = Math.min(1, (src.durationSec ?? 0) * 0.1)
+  /**
+   * Frames spread through a video (for AI indexing), as PNG at thumbnail size. Runs in the same
+   * queue as thumbnails. Frames that can't be read are left out.
+   */
+  async videoFrames(src: ThumbSource, count: number): Promise<Buffer[]> {
+    const duration = src.durationSec ?? 0
+    const times = duration > 0 ? Array.from({ length: count }, (_, i) => (duration * (i + 0.5)) / count) : [0]
+    const frames = await Promise.all(times.map((t) => this.schedule(() => this.videoFrame(src, t)).catch(() => null)))
+    return frames.filter((f): f is Buffer => f !== null)
+  }
+
+  /** One frame, by default about 10% in (at most 1 s), already rotated by ffmpeg. */
+  private videoFrame(src: ThumbSource, at = Math.min(1, (src.durationSec ?? 0) * 0.1)): Promise<Buffer> {
     const args = [
       '-v', 'error', '-ss', at.toFixed(2), '-i', src.path, '-frames:v', '1',
       '-vf', `scale='min(${THUMB_SIZE},iw)':'min(${THUMB_SIZE},ih)':force_original_aspect_ratio=decrease`,

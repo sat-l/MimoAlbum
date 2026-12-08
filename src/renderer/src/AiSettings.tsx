@@ -17,6 +17,23 @@ function modelText(s: AiStatus): string {
   }
 }
 
+const count = (n: number) => n.toLocaleString('en-US')
+
+function IndexProgress({ index }: { index: NonNullable<AiStatus['index']> }) {
+  const complete = index.done >= index.total
+  return (
+    <p className="muted" data-testid="ai-index" data-done={index.done} data-total={index.total} data-paused={index.paused ? '1' : '0'}>
+      {complete
+        ? `All ${count(index.total)} photos and videos are indexed for search${index.paused ? ' (new ones wait while indexing is paused)' : ''}.`
+        : `${index.paused ? 'Indexing paused' : 'Indexing'}: ${count(index.done)} of ${count(index.total)} photos and videos.`}{' '}
+      <button data-testid="ai-index-pause" onClick={() => window.mimo.ai.setIndexPaused(!index.paused)}>
+        {index.paused ? 'Resume indexing' : 'Pause indexing'}
+      </button>
+      {!complete && <progress max={index.total} value={index.done} />}
+    </p>
+  )
+}
+
 /** Settings → AI: on/off, why it's on or off, and the model download. */
 export function AiSettings() {
   const [status, setStatus] = useState<AiStatus | null>(null)
@@ -56,6 +73,7 @@ export function AiSettings() {
           )}
         </p>
       )}
+      {status.index && status.state === 'ready' && <IndexProgress index={status.index} />}
       {status.state === 'downloading' && status.total > 0 && (
         <progress data-testid="ai-download-progress" max={status.total} value={status.received} />
       )}

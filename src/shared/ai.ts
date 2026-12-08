@@ -39,6 +39,17 @@ export interface AiStatus {
   error?: string
   /** Where the model runs once it's loaded: the graphics card or the processor. */
   engine: 'gpu' | 'cpu' | 'starting' | null
+  /** Indexing progress, once AI is on and the model is installed. */
+  index: IndexStatus | null
+}
+
+export interface IndexStatus {
+  /** Items with an up-to-date embedding, out of all items. */
+  done: number
+  total: number
+  paused: boolean
+  /** True while items are being processed right now. */
+  running: boolean
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
