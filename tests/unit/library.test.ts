@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, utimesSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, renameSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -94,7 +94,7 @@ describe('Library', () => {
   })
 
   it('rejects paths that are not folders', async () => {
-    await expect(lib.addFolder(join(dir, 'a', 'sub', 'photo-full.jpg'))).rejects.toThrow('Not a folder')
+    await expect(lib.addFolder(join(dir, 'a', 'sub', 'photo-full.jpg'))).rejects.toThrow('not a folder')
     await expect(lib.addFolder(join(dir, 'missing'))).rejects.toThrow()
   })
 })
@@ -112,5 +112,44 @@ describe('Unicode folder names', () => {
     await lib.whenIdle()
     expect(events.filter((e) => e.phase === 'error')).toEqual([])
     expect(lib.db.stats().photos).toBe(expected.length)
+  })
+})
+
+describe('folders that can’t be read (#17)', () => {
+  it('rejects a missing folder or a file with a clear reason', async () => {
+    await expect(lib.addFolder(join(dir, 'nope'))).rejects.toMatchObject({ problem: 'missing' })
+    await expect(lib.addFolder(join(dir, 'a', 'sub', 'photo-full.jpg'))).rejects.toMatchObject({ problem: 'not-a-folder' })
+    expect(lib.folders()).toEqual([])
+  })
+
+  it('marks an imported folder unavailable, keeps its items, and clears it when it comes back', async () => {
+    await lib.addFolder(join(dir, 'a'))
+    await lib.whenIdle()
+    lib.close() // stop watching, like the app being closed while the drive is unplugged
+    const again = new Library(lib.db, { watchDelayMs: 100 })
+    renameSync(join(dir, 'a'), join(dir, 'a-away'))
+    again.rescan()
+    await again.whenIdle()
+    expect(again.folders()[0]).toMatchObject({ problem: 'missing', itemCount: 12 })
+    expect(total()).toBe(12)
+
+    renameSync(join(dir, 'a-away'), join(dir, 'a'))
+    again.rescan()
+    await again.whenIdle()
+    expect(again.folders()[0].problem).toBeUndefined()
+    again.close()
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('reports a folder it has no permission to read', async () => {
+    const locked = join(dir, 'locked')
+    mkdirSync(locked)
+    chmodSync(locked, 0o000)
+    try {
+      await lib.addFolder(locked)
+      await lib.whenIdle()
+      expect(lib.folders()[0].problem).toBe('no-permission')
+    } finally {
+      chmodSync(locked, 0o755)
+    }
   })
 })

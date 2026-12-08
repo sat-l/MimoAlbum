@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { mediaKindFromPath } from '@shared/media'
 import { EventEmitter } from 'node:events'
-import type { LibraryFolder, ScanProgress } from '@shared/library'
+import { FolderError, folderProblem, type FolderProblem, type LibraryFolder, type ScanProgress } from '@shared/library'
 import type { MediaMetadata } from '@shared/media'
 import { LibraryDb } from './db'
 import { scanFolder } from './scanner'
@@ -32,6 +32,8 @@ export class Library extends EventEmitter<LibraryEvents> {
   private running: { folderId: number; abort: AbortController } | null = null
   private idle: Promise<void> = Promise.resolve()
   private closed = false
+  /** Folders the last scan couldn't read (unplugged drive, no permission). */
+  private problems = new Map<number, FolderProblem>()
 
   constructor(readonly db: LibraryDb, private readonly opts: LibraryOptions = {}) {
     super()
@@ -46,12 +48,18 @@ export class Library extends EventEmitter<LibraryEvents> {
   }
 
   folders(): LibraryFolder[] {
-    return this.db.listFolders()
+    return this.db.listFolders().map((f) => (this.problems.has(f.id) ? { ...f, problem: this.problems.get(f.id) } : f))
   }
 
   async addFolder(path: string): Promise<LibraryFolder> {
     const full = resolve(path)
-    if (!(await stat(full)).isDirectory()) throw new Error('Not a folder')
+    let isDir: boolean
+    try {
+      isDir = (await stat(full)).isDirectory()
+    } catch (e) {
+      throw new FolderError(folderProblem(e), full)
+    }
+    if (!isDir) throw new FolderError('not-a-folder', full)
     const existing = this.db.listFolders()
     const inside = existing.find((f) => isInside(full, f.path))
     if (inside) return inside // already covered by an imported parent folder
@@ -68,6 +76,7 @@ export class Library extends EventEmitter<LibraryEvents> {
     if (this.running?.folderId === id) this.running.abort.abort()
     this.queue = this.queue.filter((q) => q !== id)
     this.unwatch(id)
+    this.problems.delete(id)
     this.db.removeFolder(id)
     this.emit('changed')
   }
@@ -120,7 +129,9 @@ export class Library extends EventEmitter<LibraryEvents> {
             this.emit('progress', { ...base, ...p })
           }
         })
+        this.problems.delete(folderId)
       } catch (e) {
+        if (e instanceof FolderError) this.problems.set(folderId, e.problem)
         if (!abort.signal.aborted) {
           this.emit('progress', { ...base, phase: 'error', done: 0, total: 0, added: 0, updated: 0, removed: 0, moved: 0, error: String(e) })
         } else {

@@ -13,7 +13,7 @@ import { Thumbnailer, ffmpegPath } from './thumbs/thumbnailer'
 import { createHeicWorker } from './thumbs/heic'
 import { NATIVE_IMAGE_EXTENSIONS, serveFile } from './media-server'
 import { extensionOf } from '@shared/media'
-import { cleanName, type LibraryFilter } from '@shared/library'
+import { cleanName, folderProblem, type AddFoldersResult, type LibraryFilter } from '@shared/library'
 import { cleanQuery } from '@shared/query'
 import { placeIndex } from './library/places'
 
@@ -129,9 +129,18 @@ ipcMain.handle(IPC.libraryAddFolder, async (e) => {
   }
   const res = await (win ? dialog.showOpenDialog(win, opts) : dialog.showOpenDialog(opts))
   if (res.canceled || res.filePaths.length === 0) return null
-  for (const p of res.filePaths) await library.addFolder(p)
-  telemetry.track('library.folder_added', { count: res.filePaths.length })
-  return library.folders()
+  // Import each pick on its own: one bad folder must not stop the others.
+  const failed: AddFoldersResult['failed'] = []
+  for (const p of res.filePaths) {
+    try {
+      await library.addFolder(p)
+    } catch (err) {
+      log.warn('import failed', folderProblem(err))
+      failed.push({ path: p, problem: folderProblem(err) })
+    }
+  }
+  telemetry.track('library.folder_added', { count: res.filePaths.length - failed.length, failed: failed.length })
+  return { folders: library.folders(), failed } satisfies AddFoldersResult
 })
 ipcMain.handle(IPC.libraryRemoveFolder, (_e, id: unknown) => {
   if (isId(id)) library.removeFolder(id)
