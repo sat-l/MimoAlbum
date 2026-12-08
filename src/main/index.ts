@@ -20,6 +20,7 @@ import { placeIndex } from './library/places'
 import { AiController } from './ai/controller'
 import { AiEngine } from './ai/engine'
 import { Indexer } from './ai/indexer'
+import { faceCrop } from './thumbs/face-crop'
 import { SemanticIndex } from './ai/semantic-index'
 import { ModelStore } from './ai/models'
 import { activeFaceManifest, activeManifest } from './ai/manifest'
@@ -75,12 +76,26 @@ const thumbnailer = new Thumbnailer(join(app.getPath('userData'), 'thumbnails'),
 })
 
 async function serveThumbnail(req: Request): Promise<Response> {
-  const id = Number(new URL(req.url).pathname.slice(1))
+  const url = new URL(req.url)
+  const id = Number(url.pathname.slice(1))
+  if (url.hostname === 'face') return serveFace(id)
   const src = Number.isInteger(id) ? library.db.thumbSource(id) : null
   const file = src ? await thumbnailer.get(src) : null
   if (!file) return new Response(null, { status: 404 })
   const res = await net.fetch(pathToFileURL(file).toString())
   return new Response(res.body, { headers: { 'content-type': 'image/webp', 'cache-control': 'max-age=31536000, immutable' } })
+}
+
+/** A face's picture: a square around it, cut from the photo's thumbnail. Only faces in the library, by id. */
+async function serveFace(faceId: number): Promise<Response> {
+  const face = Number.isInteger(faceId) ? library.db.faceBox(faceId) : null
+  const file = face ? await thumbnailer.get(face.src) : null
+  if (!face || !file) return new Response(null, { status: 404 })
+  try {
+    return new Response(await faceCrop(file, face), { headers: { 'content-type': 'image/webp', 'cache-control': 'no-cache' } })
+  } catch {
+    return new Response(null, { status: 404 })
+  }
 }
 
 /** Full-size media for the viewer. Only items in the library can be served, by id. */
@@ -148,11 +163,21 @@ const faceIndexer = faceModels && faceManifest
     image: (src) => thumbnailer.rawImage(src, FACE_IMAGE_SIZE),
     find: (img) => ai.findFaces(img),
     ready: () => ai.facesReady,
+    group: () => {
+      if (library.db.groupFaces() > 0) broadcast(IPC.peopleChanged)
+    },
     log
   })
   : null
 if (faceModels && faceIndexer) {
-  ai.setFaceSupport({ models: faceModels, indexer: faceIndexer, clear: () => library.db.clearFaces() })
+  ai.setFaceSupport({
+    models: faceModels,
+    indexer: faceIndexer,
+    clear: () => {
+      library.db.clearFaces()
+      broadcast(IPC.peopleChanged)
+    }
+  })
   library.on('changed', () => faceIndexer.wake())
 }
 
@@ -207,6 +232,7 @@ ipcMain.handle(IPC.aiClearData, (_e, withModel: unknown) => {
   if (typeof withModel === 'boolean') ai.clearData(withModel)
   return ai.status()
 })
+ipcMain.handle(IPC.peopleList, () => library.db.people())
 ipcMain.on(IPC.aiActivity, () => {
   indexer?.activity()
   faceIndexer?.activity()
@@ -259,7 +285,7 @@ const toIds = (v: unknown): number[] => (Array.isArray(v) && v.length <= 1_000_0
 const toFilter = (v: unknown): LibraryFilter => {
   const f = (typeof v === 'object' && v ? v : {}) as { type?: unknown; id?: unknown }
   if (f.type === 'favorites') return { type: 'favorites' }
-  if ((f.type === 'album' || f.type === 'tag') && isId(f.id)) return { type: f.type, id: f.id }
+  if ((f.type === 'album' || f.type === 'tag' || f.type === 'person') && isId(f.id)) return { type: f.type, id: f.id }
   return { type: 'all' }
 }
 /** Runs a change to albums/tags/favorites, then tells every window to refresh. */

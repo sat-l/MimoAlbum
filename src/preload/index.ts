@@ -36,6 +36,10 @@ const api: MimoApi = {
     add: (albumId, ids) => ipcRenderer.invoke(IPC.albumsAdd, albumId, ids),
     remove: (albumId, ids) => ipcRenderer.invoke(IPC.albumsRemove, albumId, ids)
   },
+  people: {
+    list: () => ipcRenderer.invoke(IPC.peopleList),
+    onChanged: (cb) => subscribe(IPC.peopleChanged, cb)
+  },
   ai: {
     status: () => ipcRenderer.invoke(IPC.aiStatus),
     setEnabled: (on) => ipcRenderer.invoke(IPC.aiSetEnabled, on),

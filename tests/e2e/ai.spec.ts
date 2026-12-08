@@ -347,3 +347,42 @@ test('finds faces in the background; turning faces off deletes them, on finds th
   await expect(status).toHaveAttribute('data-done', '6')
 })
 
+
+test('groups faces into people; a person shows their photos; faces off empties People', async () => {
+  test.setTimeout(120_000)
+  const photos = join(root, 'photos')
+  cpSync(resolve('tests/fixtures/faces'), photos, { recursive: true })
+  app = await launchApp(join(root, 'profile'), { MIMO_TEST_GPU: '1', MIMO_TEST_AI_MANIFEST: manifest(), MIMO_TEST_FACE_MANIFEST: faceManifest() })
+  win = await app.firstWindow()
+  await stubFolderPicker(app, [photos])
+  await win.getByTestId('import-folder').click()
+  await expect(win.getByTestId('photo-grid')).toHaveAttribute('data-items', '6')
+
+  // People A (3 photos), B (2) and C (2): see tests/fixtures/faces/expected.json.
+  await win.getByTestId('nav-people').click()
+  await expect(win.getByTestId('view-title')).toHaveText('People')
+  const cards = win.getByTestId('person-card')
+  await expect(cards).toHaveCount(3, { timeout: 60_000 })
+  await expect(win.getByTestId('people-count')).toHaveAttribute('data-total', '3')
+  expect(await cards.evaluateAll((els) => els.map((e) => e.getAttribute('data-photos')))).toEqual(['3', '2', '2'])
+  await expect(cards.first()).toContainText('Unnamed')
+  // Each card shows the person's face.
+  await expect.poll(() => cards.first().locator('img').evaluate((img) => (img as unknown as { complete: boolean; naturalWidth: number }).naturalWidth)).toBeGreaterThan(0)
+
+  // A person: their photos only, and back to People.
+  await cards.first().click()
+  await expect(win.getByTestId('view-title')).toHaveText('Unnamed person')
+  await expect(win.getByTestId('photo-grid')).toHaveAttribute('data-items', '3')
+  await expect(win.getByTestId('nav-people')).toHaveClass(/active/)
+  await win.getByTestId('back-to-people').click()
+  await expect(cards).toHaveCount(3)
+
+  // Faces off: people are deleted, and People says how to turn them on.
+  await win.getByTestId('nav-settings').click()
+  await win.getByTestId('ai-faces').uncheck()
+  await win.getByTestId('nav-people').click()
+  await expect(win.getByTestId('people-empty')).toContainText('Turn on face recognition')
+  await expect(cards).toHaveCount(0)
+  await win.getByTestId('people-settings').click()
+  await expect(win.getByTestId('ai-faces')).toBeVisible()
+})

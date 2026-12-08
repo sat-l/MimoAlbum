@@ -3,18 +3,19 @@ import type { AppInfo } from '@shared/ipc'
 import type { LibraryFilter } from '@shared/library'
 import { SettingsPanel } from './SettingsPanel'
 import { LibraryView } from './LibraryView'
+import { PeopleView } from './PeopleView'
 import { Prompt, type PromptRequest } from './Prompt'
 import { useLibrary } from './useLibrary'
 import type { LibraryQuery } from '@shared/query'
 import { viewGone } from './view-gone'
 
-export type View = LibraryFilter | { type: 'settings' }
+export type View = LibraryFilter | { type: 'settings' } | { type: 'people' }
 
 export function App() {
   const [view, setViewState] = useState<View>({ type: 'all' })
   const [info, setInfo] = useState<AppInfo | null>(null)
   const [prompt, setPrompt] = useState<PromptRequest | null>(null)
-  const filter: LibraryFilter = view.type === 'settings' ? { type: 'all' } : view
+  const filter: LibraryFilter = view.type === 'settings' || view.type === 'people' ? { type: 'all' } : view
   // Search and filters belong to the view they were set in: switching views starts fresh.
   const viewKey = JSON.stringify(view)
   const [searchState, setSearchState] = useState<{ view: string; query: LibraryQuery }>({ view: viewKey, query: {} })
@@ -31,17 +32,17 @@ export function App() {
   }, [])
 
   // Leave an album or tag view that no longer exists (deleted album, last use of a tag removed).
-  const seen = useRef({ albums: new Set<number>(), tags: new Set<number>() })
+  const seen = useRef({ albums: new Set<number>(), tags: new Set<number>(), people: new Set<number>() })
   useEffect(() => {
     if (!lib.loaded) return
-    const current = { albums: new Set(lib.albums.map((a) => a.id)), tags: new Set(lib.tags.map((t) => t.id)) }
-    if (viewGone(view, seen.current, current)) setView({ type: 'all' })
+    const current = { albums: new Set(lib.albums.map((a) => a.id)), tags: new Set(lib.tags.map((t) => t.id)), people: new Set(lib.people.map((p) => p.id)) }
+    if (viewGone(view, seen.current, current)) setView(view.type === 'person' ? { type: 'people' } : { type: 'all' })
     // Drop a filter on an album or tag that no longer exists.
     if ((query.albumId && !current.albums.has(query.albumId)) || (query.tagId && !current.tags.has(query.tagId))) {
       setQuery({ ...query, albumId: current.albums.has(query.albumId ?? 0) ? query.albumId : undefined, tagId: current.tags.has(query.tagId ?? 0) ? query.tagId : undefined })
     }
     seen.current = current
-  }, [lib.loaded, lib.albums, lib.tags, view, query, setQuery])
+  }, [lib.loaded, lib.albums, lib.tags, lib.people, view, query, setQuery])
 
   const is = (v: View) => JSON.stringify(v) === JSON.stringify(view)
   const nav = (v: View, label: React.ReactNode, testId: string, extra?: string) => (
@@ -69,6 +70,7 @@ export function App() {
         <div className="brand">MimoAlbum</div>
         {nav({ type: 'all' }, 'Library', 'nav-library')}
         {nav({ type: 'favorites' }, '♥ Favorites', 'nav-favorites')}
+        {nav({ type: 'people' }, 'People', 'nav-people', view.type === 'person' ? 'active' : '')}
         <div className="nav-section">
           <span>Albums</span>
           <button className="nav-add" onClick={newAlbum} aria-label="New album" title="New album" data-testid="new-album">＋</button>
@@ -97,6 +99,8 @@ export function App() {
       <main className="content">
         {view.type === 'settings' ? (
           <SettingsPanel lib={lib} />
+        ) : view.type === 'people' ? (
+          <PeopleView lib={lib} onNavigate={setView} />
         ) : (
           <LibraryView key={viewKey} lib={lib} filter={view} query={query} onQuery={setQuery} onPrompt={setPrompt} onNavigate={setView} />
         )}
