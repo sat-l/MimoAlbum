@@ -1,5 +1,5 @@
 import type { Settings } from './settings'
-import type { AddFoldersResult, Album, LibraryFilter, LibraryFolder, LibraryStats, MediaDetail, MediaSummary, ScanProgress, Tag, TimelineEntry } from './library'
+import type { AddFoldersResult, Album, LibraryFilter, LibraryFolder, LibraryStats, MediaDetail, MediaSummary, PackedTimeline, ScanProgress, Tag } from './library'
 import type { Camera, LibraryQuery } from './query'
 
 export const IPC = {
@@ -59,7 +59,7 @@ export interface MimoApi {
     stats(): Promise<LibraryStats>
     list(offset: number, limit: number): Promise<MediaSummary[]>
     /** Item ids for a view, narrowed by search/filters. */
-    timeline(filter?: LibraryFilter, query?: LibraryQuery): Promise<TimelineEntry[]>
+    timeline(filter?: LibraryFilter, query?: LibraryQuery): Promise<PackedTimeline>
     cameras(): Promise<Camera[]>
     item(id: number): Promise<MediaDetail | null>
     /** Opens the file's folder in Explorer with the file selected. */

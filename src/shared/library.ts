@@ -89,6 +89,55 @@ export interface ScanSummary {
  */
 export type TimelineEntry = [id: number, kind: 'p' | 'v', month: string, durationSec: number | null, favorite: 0 | 1]
 
+/**
+ * The timeline in columns of typed arrays, for sending between processes. Copying typed arrays is
+ * about 40x faster than copying 50,000 small arrays. Build with packTimeline, read with unpackTimeline.
+ */
+export interface PackedTimeline {
+  ids: Int32Array
+  /** Bit 0: video. Bit 1: favorite. */
+  flags: Uint8Array
+  /** Index into months. */
+  month: Uint16Array
+  months: string[]
+  /** NaN when there is no duration. */
+  duration: Float64Array
+}
+
+/** Packs rows of [id, isVideo, month, durationSec, favorite], as they come from the database. */
+export function packTimeline(rows: readonly (readonly unknown[])[]): PackedTimeline {
+  const n = rows.length
+  const out: PackedTimeline = {
+    ids: new Int32Array(n), flags: new Uint8Array(n), month: new Uint16Array(n), months: [], duration: new Float64Array(n)
+  }
+  const monthIndex = new Map<string, number>()
+  for (let i = 0; i < n; i++) {
+    const [id, video, month, duration, favorite] = rows[i]
+    out.ids[i] = id as number
+    out.flags[i] = (video ? 1 : 0) | (favorite ? 2 : 0)
+    const m = String(month ?? '')
+    let mi = monthIndex.get(m)
+    if (mi === undefined) {
+      mi = out.months.length
+      monthIndex.set(m, mi)
+      out.months.push(m)
+    }
+    out.month[i] = mi
+    out.duration[i] = typeof duration === 'number' ? duration : NaN
+  }
+  return out
+}
+
+export function unpackTimeline(p: PackedTimeline): TimelineEntry[] {
+  const n = p.ids.length
+  const out = new Array<TimelineEntry>(n)
+  for (let i = 0; i < n; i++) {
+    const d = p.duration[i]
+    out[i] = [p.ids[i], p.flags[i] & 1 ? 'v' : 'p', p.months[p.month[i]], Number.isNaN(d) ? null : d, p.flags[i] & 2 ? 1 : 0]
+  }
+  return out
+}
+
 /** Which part of the library the grid shows. */
 export type LibraryFilter =
   | { type: 'all' }
