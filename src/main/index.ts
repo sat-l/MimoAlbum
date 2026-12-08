@@ -51,7 +51,13 @@ const aiWorker = join(__dirname, 'ai-worker.js').replace(`app.asar${sep}`, `app.
 const ai = new AiController(
   settings,
   new ModelStore(join(app.getPath('userData'), 'models'), activeManifest(), { fetch: (url, init) => net.fetch(String(url), init) }),
-  new AiEngine(() => utilityProcess.fork(aiWorker, [], { serviceName: 'MimoAlbum AI' }))
+  new AiEngine(() => {
+    const proc = utilityProcess.fork(aiWorker, [], { serviceName: 'MimoAlbum AI', stdio: 'pipe' })
+    // The AI process's own error output goes to the app log, so a crash leaves a trace.
+    proc.stderr?.on('data', (d: Buffer) => log.warn(`[AI] ${d.toString().trimEnd()}`))
+    proc.stdout?.on('data', (d: Buffer) => log.info(`[AI] ${d.toString().trimEnd()}`))
+    return proc
+  })
 )
 ai.on('status', (s) => broadcast(IPC.aiStatusChanged, s))
 

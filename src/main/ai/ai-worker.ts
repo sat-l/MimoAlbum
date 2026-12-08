@@ -3,6 +3,8 @@
 import { EngineCore } from './engine-core'
 
 const core = new EngineCore()
+process.on('uncaughtException', (e) => console.error('uncaught', e))
+process.on('unhandledRejection', (e) => console.error('unhandled', e))
 process.parentPort.on('message', async (e) => {
   process.parentPort.postMessage(await core.handle(e.data))
 })

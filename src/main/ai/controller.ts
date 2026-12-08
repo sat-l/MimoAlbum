@@ -34,7 +34,7 @@ export class AiController extends EventEmitter {
     engine.on('exit', () => {
       this.engineState = null
       this.indexer?.stop()
-      log.warn('AI process stopped')
+      log.warn(`AI process stopped (exit code ${this.engine.lastExitCode})`)
       if (this.restarts++ < MAX_RESTARTS) void this.startEngine()
       else this.fail('The AI stopped unexpectedly. It will try again the next time MimoAlbum starts.')
     })

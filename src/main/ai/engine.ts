@@ -18,6 +18,8 @@ export class AiEngine extends EventEmitter {
   private nextId = 1
   private waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
   kind: EngineKind | null = null
+  /** Exit code of the last unexpected stop, for the log. */
+  lastExitCode: number | null = null
 
   constructor(private readonly spawn: () => EngineProcess) {
     super()
@@ -39,8 +41,9 @@ export class AiEngine extends EventEmitter {
       if (m.ok) p.resolve(m.result)
       else p.reject(new Error(m.error))
     })
-    proc.on('exit', () => {
+    proc.on('exit', (code) => {
       if (this.proc !== proc) return // stopped on purpose
+      this.lastExitCode = code
       this.proc = null
       this.kind = null
       this.failAll(new Error('the AI process stopped'))
