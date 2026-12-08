@@ -43,6 +43,19 @@ export interface AiStatus {
   index: IndexStatus | null
   /** The face recognition switch (only has an effect while AI is on). */
   faces: boolean
+  /** The face models and face indexing, while AI and faces are on (null otherwise). */
+  faceStatus: FaceStatus | null
+}
+
+export interface FaceStatus {
+  /** The face models' download, like the main model's. */
+  state: ModelState
+  received: number
+  total: number
+  error?: string
+  /** True once the face models are running in the AI process. */
+  loaded: boolean
+  index: IndexStatus | null
 }
 
 /** Disk space AI uses, in bytes. */
@@ -62,9 +75,11 @@ export function formatBytes(bytes: number): string {
 }
 
 export interface IndexStatus {
-  /** Items with an up-to-date embedding, out of all items. */
+  /** Items done (up to date), out of all items. */
   done: number
   total: number
+  /** Faces found so far (face indexing only). */
+  found?: number
   paused: boolean
   /** True while items are being processed right now. */
   running: boolean

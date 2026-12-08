@@ -13,7 +13,9 @@ edited videos. There is **no backend in v0.x**: user media never leaves the mach
 - `src/main/thumbs/`: thumbnails (sharp; HEIC via heic-decode in a worker thread; video frames via bundled ffmpeg), served to the UI as `mimo-thumb://item/<id>`. Full-size media (with Range support for video seeking) is served as `mimo-media://item/<id>`; both only serve library items by id.
 - `src/main/ai/`: on-device AI. `models.ts` downloads the model (fixed URLs + SHA-256 in `manifest.ts`)
   the first time AI is on; `engine.ts` runs it in an Electron utility process (`ai-worker.ts`,
-  onnxruntime-node, DirectML on the graphics card or the processor). AI reads thumbnails, not originals.
+  onnxruntime-node, DirectML on the graphics card or the processor). AI reads thumbnails, not originals;
+  faces (`face-*.ts`, `shared/faces.ts`; YuNet + SFace, their own download) read a 1280 px rendering
+  from the thumbnailer that is kept in memory only. Images are prepared in main: the AI process never loads sharp.
   Tests use tiny stand-in models in `tests/fixtures/ai/` (`node scripts/generate_ai_fixtures.mjs`);
   never download the real model in tests or CI.
 - Native/binary deps must be listed under `asarUnpack` in `electron-builder.yml`.

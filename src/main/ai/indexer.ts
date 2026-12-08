@@ -4,54 +4,62 @@ import { meanVector, quantize } from '@shared/vectors'
 import type { LibraryDb } from '../library/db'
 import type { ThumbSource } from '../thumbs/thumbnailer'
 
-
-export interface IndexerDeps {
+export interface IndexerDeps extends BackgroundOptions {
   db: Pick<LibraryDb, 'embeddingQueue' | 'saveEmbeddings' | 'embeddingCounts'>
   /** The item's thumbnail file (null if it can't be read). */
   thumbnail(src: ThumbSource): Promise<string | null>
   /** Frames spread through a video. */
   videoFrames(src: ThumbSource, count: number): Promise<Uint8Array[]>
   embed(inputs: (string | Uint8Array)[]): Promise<Float32Array[]>
-  /** False once the AI process has stopped: then failures say nothing about the files. */
-  ready(): boolean
   /** Which model makes the embeddings (manifest id and version). */
   model: string
-  /** Wait this long after the user scrolls or views something before indexing again. */
-  idleMs?: number
-  batchSize?: number
   /** After each batch is saved (null vec = unreadable). */
   onSaved?(rows: { id: number; vec: Uint8Array | null }[]): void
-  log?: { info(...a: unknown[]): void; warn(...a: unknown[]): void }
 }
 
 const VIDEO_FRAMES = 3
 
+/** What a background indexer needs besides its own work. */
+export interface BackgroundOptions {
+  /** False once the AI process has stopped: then failures say nothing about the files. */
+  ready(): boolean
+  /** Wait this long after the user scrolls or views something before working again. */
+  idleMs?: number
+  batchSize?: number
+  log?: { info(...a: unknown[]): void; warn(...a: unknown[]): void }
+}
+
 /**
- * Embeds every item in the background, newest first, in small batches. Emits 'status'.
+ * Works through the library in the background, newest first, in small batches. Emits 'status'.
  * - Picks up where it left off: what's done is in the database.
  * - Pauses while the user is busy (activity()), and when asked (setPaused).
  * - New or changed files are found the next time it looks (wake()).
+ * Subclasses say what's left (queue), how far along it is (counts), and do the work (process).
  */
-export class Indexer extends EventEmitter {
+export abstract class BackgroundIndexer extends EventEmitter {
   private paused = false
-  private stopped = true
+  protected stopped = true
   private looping = false
   private lastActivity = 0
-  private counts = { done: 0, total: 0 }
+  private counted: { done: number; total: number; found?: number } = { done: 0, total: 0 }
   private wakeUp: (() => void) | null = null
   /** A wake() that came while the loop wasn't asleep: the next sleep returns at once. */
   private woken = false
 
-  constructor(private readonly deps: IndexerDeps) {
+  constructor(private readonly opts: BackgroundOptions, private readonly name: string) {
     super()
   }
 
+  protected abstract counts(): { done: number; total: number; found?: number }
+  protected abstract queue(limit: number): ThumbSource[]
+  protected abstract process(batch: ThumbSource[]): Promise<void>
+
   status(): IndexStatus {
-    return { ...this.counts, paused: this.paused, running: this.looping && !this.paused && !this.stopped }
+    return { ...this.counted, paused: this.paused, running: this.looping && !this.paused && !this.stopped }
   }
 
   start() {
-    this.deps.log?.info('indexing started')
+    this.opts.log?.info(`${this.name} started`)
     this.stopped = false
     this.refreshCounts()
     void this.loop()
@@ -80,8 +88,8 @@ export class Indexer extends EventEmitter {
     else this.woken = true
   }
 
-  private refreshCounts() {
-    this.counts = this.deps.db.embeddingCounts(this.deps.model)
+  protected refreshCounts() {
+    this.counted = this.counts()
     this.emit('status', this.status())
   }
 
@@ -104,7 +112,7 @@ export class Indexer extends EventEmitter {
   private async loop() {
     if (this.looping) return
     this.looping = true
-    const idleMs = this.deps.idleMs ?? 1500
+    const idleMs = this.opts.idleMs ?? 1500
     try {
       while (!this.stopped) {
         if (this.paused) {
@@ -117,7 +125,7 @@ export class Indexer extends EventEmitter {
           continue
         }
         this.woken = false // about to look at the queue, which sees everything that came before
-        const batch = this.deps.db.embeddingQueue(this.deps.model, this.deps.batchSize ?? 8)
+        const batch = this.queue(this.opts.batchSize ?? 8)
         if (batch.length === 0) {
           this.refreshCounts()
           await this.sleep(60_000) // nothing to do until something changes
@@ -128,12 +136,12 @@ export class Indexer extends EventEmitter {
           await this.process(batch)
         } catch (e) {
           // Never let one bad batch end indexing for good: note it and carry on after a pause.
-          this.deps.log?.warn('indexing batch failed', e)
+          this.opts.log?.warn(`${this.name}: batch failed`, e)
           await this.sleep(5_000)
           continue
         }
-        this.deps.log?.info(`indexed ${batch.length} items in ${Date.now() - t0} ms`)
-        if (!this.deps.ready()) {
+        this.opts.log?.info(`${this.name}: ${batch.length} items in ${Date.now() - t0} ms`)
+        if (!this.opts.ready()) {
           await this.sleep(60_000) // the AI is restarting: wait to be woken
           continue
         }
@@ -145,8 +153,23 @@ export class Indexer extends EventEmitter {
       this.emit('status', this.status())
     }
   }
+}
 
-  private async process(batch: ThumbSource[]) {
+/** Embeds every item for search by meaning (photos from their thumbnail, videos from a few frames). */
+export class Indexer extends BackgroundIndexer {
+  constructor(private readonly deps: IndexerDeps) {
+    super(deps, 'indexing')
+  }
+
+  protected counts() {
+    return this.deps.db.embeddingCounts(this.deps.model)
+  }
+
+  protected queue(limit: number) {
+    return this.deps.db.embeddingQueue(this.deps.model, limit)
+  }
+
+  protected async process(batch: ThumbSource[]) {
     const photos: { src: ThumbSource; file: string }[] = []
     const rows: { src: ThumbSource; vec: Uint8Array | null }[] = []
     for (const src of batch) {

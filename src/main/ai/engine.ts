@@ -1,6 +1,20 @@
 import { EventEmitter } from 'node:events'
 import type { EngineKind, EngineReply } from './engine-core'
+import type { Face } from '@shared/faces'
+import { detectorImage, prepareFaces, type RawImage } from './face-prep'
 import { imageTensor } from './preprocess'
+
+/** A face found by findFaces: box as fractions of the photo, detector score, embedding. */
+export interface FoundFace {
+  x: number
+  y: number
+  w: number
+  h: number
+  score: number
+  vec: Float32Array
+}
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
 
 /** The two ends of a message channel to the AI process: Electron's UtilityProcess fits it. */
 export interface EngineProcess {
@@ -70,6 +84,28 @@ export class AiEngine extends EventEmitter {
     if (!this.proc) throw new Error('the AI is not running')
     const tensors = await Promise.all(inputs.map((i) => imageTensor(typeof i === 'string' ? i : Buffer.from(i.buffer, i.byteOffset, i.byteLength))))
     return (await this.call({ op: 'images', tensors })) as Float32Array[]
+  }
+
+  /** Loads the face models (after start). Resolves to where they run. */
+  async loadFaces(dir: string, gpu: boolean): Promise<EngineKind> {
+    return (await this.call({ op: 'loadFaces', dir, gpu })) as EngineKind
+  }
+
+  /**
+   * The faces in a photo (packed RGB, up to FACE_IMAGE_SIZE), each with its box as fractions of the
+   * photo and an embedding of length 1. Biggest first.
+   */
+  async findFaces(img: RawImage): Promise<FoundFace[]> {
+    const { tensor, scale } = await detectorImage(img)
+    const found = (await this.call({ op: 'detect', tensor })) as Face[]
+    const faces = prepareFaces(img, found, scale)
+    if (!faces.length) return []
+    const vecs = (await this.call({ op: 'faceEmbed', faces: faces.map((f) => f.crop) })) as Float32Array[]
+    return faces.map(({ face }, i) => ({
+      x: clamp01(face.x / img.width), y: clamp01(face.y / img.height),
+      w: clamp01(face.w / img.width), h: clamp01(face.h / img.height),
+      score: face.score, vec: vecs[i]
+    }))
   }
 
   embedText(text: string): Promise<Float32Array> {

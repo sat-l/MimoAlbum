@@ -1,8 +1,10 @@
 import { EventEmitter } from 'node:events'
 import log from 'electron-log/main'
-import { hasUsableGpu, type AiStatus } from '@shared/ai'
+import { hasUsableGpu, type AiStatus, type FaceStatus } from '@shared/ai'
+import type { FaceIndexer } from './face-indexer'
 import type { SettingsStore } from '../settings-store'
-import type { AiEngine } from './engine'
+import type { AiEngine, FoundFace } from './engine'
+import type { RawImage } from './face-prep'
 import type { Indexer } from './indexer'
 import type { ModelStore } from './models'
 
@@ -22,6 +24,11 @@ export class AiController extends EventEmitter {
   private indexer: Indexer | null = null
   private clearIndex: (() => void) | null = null
   private downloadStarted = 0
+  private faces: { models: ModelStore; indexer: FaceIndexer; clear: () => void } | null = null
+  /** The face models are loaded in the running AI process. */
+  private facesLoaded = false
+  private facesStarting = false
+  private faceError: string | null = null
 
   constructor(
     private readonly settings: SettingsStore,
@@ -48,7 +55,9 @@ export class AiController extends EventEmitter {
     })
     engine.on('exit', () => {
       this.engineState = null
+      this.facesLoaded = false
       this.indexer?.stop()
+      this.faces?.indexer.stop()
       log.warn(`AI process stopped (exit code ${this.engine.lastExitCode})`)
       if (this.restarts++ < MAX_RESTARTS) void this.startEngine()
       else this.fail('The AI stopped unexpectedly. It will try again the next time MimoAlbum starts.')
@@ -58,10 +67,63 @@ export class AiController extends EventEmitter {
   status(): AiStatus {
     const { enabled, gpuFound, faces } = this.settings.get().ai
     const model = this.models.status()
-    if (!enabled) return { ...model, enabled: false, gpuFound, faces, state: 'off', engine: null, error: undefined, index: null }
+    if (!enabled) return { ...model, enabled: false, gpuFound, faces, state: 'off', engine: null, error: undefined, index: null, faceStatus: null }
     const index = model.state === 'ready' && this.indexer ? this.indexer.status() : null
-    if (this.engineError && model.state === 'ready') return { ...model, enabled: true, gpuFound, faces, state: 'error', error: this.engineError, engine: null, index }
-    return { ...model, enabled: true, gpuFound, faces, engine: this.engineState, index }
+    const faceStatus = this.faceStatus()
+    if (this.engineError && model.state === 'ready') return { ...model, enabled: true, gpuFound, faces, state: 'error', error: this.engineError, engine: null, index, faceStatus }
+    return { ...model, enabled: true, gpuFound, faces, engine: this.engineState, index, faceStatus }
+  }
+
+  private faceStatus(): FaceStatus | null {
+    if (!this.faces || !this.settings.get().ai.faces) return null
+    const m = this.faces.models.status()
+    const error = this.faceError ?? m.error
+    return {
+      ...m, ...(error ? { state: 'error' as const, error } : {}),
+      loaded: this.facesLoaded,
+      index: this.facesLoaded ? this.faces.indexer.status() : null
+    }
+  }
+
+  /**
+   * Face recognition: its models, its background indexer, and how to delete all face data.
+   * Faces start once the AI process is running and faces are on.
+   */
+  setFaceSupport(faces: { models: ModelStore; indexer: FaceIndexer; clear: () => void }) {
+    this.faces = faces
+    faces.indexer.setPaused(this.settings.get().ai.indexPaused)
+    faces.indexer.on('status', () => this.emit('status', this.status()))
+    faces.models.on('status', () => {
+      this.emit('status', this.status())
+      if (faces.models.status().state === 'ready') void this.startFaces()
+    })
+  }
+
+  get facesReady(): boolean {
+    return this.engine.running && this.facesLoaded
+  }
+
+  private async startFaces() {
+    const f = this.faces
+    const ai = this.settings.get().ai
+    if (!f || !ai.enabled || !ai.faces || !this.engine.running || this.facesLoaded || this.facesStarting || this.faceError) return
+    this.facesStarting = true
+    try {
+      await f.models.ensure()
+      if (f.models.status().state !== 'ready' || !this.engine.running || !this.settings.get().ai.faces) return
+      const t0 = Date.now()
+      const kind = await this.engine.loadFaces(f.models.dir, ai.gpuFound === true)
+      this.facesLoaded = true
+      this.track('ai.faces_started', { engine: kind, ms: Date.now() - t0 })
+      f.indexer.start()
+    } catch (e) {
+      log.error('face models could not start', e)
+      this.track('ai.faces_failed')
+      if (this.engine.running) this.faceError = "Face recognition couldn't start on this computer. Try again, or turn it off."
+    } finally {
+      this.facesStarting = false
+    }
+    this.emit('status', this.status())
   }
 
   /** The background indexer, started whenever the AI is running. */
@@ -76,9 +138,19 @@ export class AiController extends EventEmitter {
     this.clearIndex = clear
   }
 
+  /** Faces on: download and start the face models. Off: stop, and delete all face data. */
   setFaces(on: boolean) {
     this.settings.update({ ai: { faces: on } })
     this.track('ai.faces_changed', { on })
+    if (on) {
+      this.faceError = null
+      if (this.facesReady) this.faces?.indexer.start() // models still loaded: just look again
+      else void this.startFaces()
+    } else if (this.faces) {
+      this.faces.indexer.stop()
+      this.faces.models.cancel()
+      this.faces.clear()
+    }
     this.emit('status', this.status())
   }
 
@@ -89,12 +161,16 @@ export class AiController extends EventEmitter {
   clearData(withModel: boolean) {
     const done = this.indexer?.status().done ?? 0
     this.indexer?.stop()
+    this.faces?.indexer.stop()
     this.clearIndex?.()
+    this.faces?.clear()
     if (withModel) {
       this.setEnabled(false)
       this.models.remove()
+      this.faces?.models.remove()
     } else if (this.engine.running) {
       this.indexer?.start()
+      if (this.facesLoaded && this.settings.get().ai.faces) this.faces?.indexer.start()
     }
     this.track('ai.data_cleared', { items: done, model: withModel })
     this.emit('status', this.status())
@@ -103,6 +179,7 @@ export class AiController extends EventEmitter {
   setIndexPaused(paused: boolean) {
     this.settings.update({ ai: { indexPaused: paused } })
     this.indexer?.setPaused(paused)
+    this.faces?.indexer.setPaused(paused)
   }
 
   /** Call once the app is ready, with app.getGPUInfo('basic'). */
@@ -125,9 +202,12 @@ export class AiController extends EventEmitter {
       void this.models.ensure().then(() => this.startEngine())
     } else {
       this.models.cancel()
+      this.faces?.models.cancel()
       this.indexer?.stop()
+      this.faces?.indexer.stop()
       this.engine.stop()
       this.engineState = null
+      this.facesLoaded = false
     }
     this.emit('status', this.status())
   }
@@ -137,7 +217,9 @@ export class AiController extends EventEmitter {
     if (!this.settings.get().ai.enabled) return
     this.restarts = 0
     this.engineError = null
+    this.faceError = null
     void this.models.ensure().then(() => this.startEngine())
+    void this.startFaces()
   }
 
   /** For indexing and search: embeddings of length 1, or an error if the AI isn't running. */
@@ -147,6 +229,12 @@ export class AiController extends EventEmitter {
 
   embedText(text: string): Promise<Float32Array> {
     return this.engine.embedText(text)
+  }
+
+  /** The faces in a photo (see AiEngine.findFaces), or an error if face recognition isn't running. */
+  findFaces(img: RawImage): Promise<FoundFace[]> {
+    if (!this.facesReady) return Promise.reject(new Error('face recognition is not running'))
+    return this.engine.findFaces(img)
   }
 
   get ready(): boolean {
@@ -164,6 +252,7 @@ export class AiController extends EventEmitter {
       this.track('ai.engine_started', { engine: this.engineState, ms: Date.now() - t0 })
       log.info(`AI running on the ${this.engineState === 'gpu' ? 'graphics card' : 'processor'}`)
       this.indexer?.start()
+      void this.startFaces()
     } catch (e) {
       log.error('AI could not start', e)
       this.track('ai.engine_failed')

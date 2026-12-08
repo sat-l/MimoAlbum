@@ -22,7 +22,9 @@ import { AiEngine } from './ai/engine'
 import { Indexer } from './ai/indexer'
 import { SemanticIndex } from './ai/semantic-index'
 import { ModelStore } from './ai/models'
-import { activeManifest } from './ai/manifest'
+import { activeFaceManifest, activeManifest } from './ai/manifest'
+import { FaceIndexer } from './ai/face-indexer'
+import { FACE_IMAGE_SIZE } from '@shared/faces'
 
 // Thumbnails are served to the UI from this custom scheme (must be registered before ready).
 protocol.registerSchemesAsPrivileged([
@@ -134,6 +136,26 @@ if (indexer) {
   library.on('changed', () => indexer.wake())
 }
 
+// Faces: found in a 1280 px rendering of each photo (kept in memory only), with their own models.
+const faceManifest = activeFaceManifest()
+const faceModels = faceManifest
+  ? new ModelStore(join(app.getPath('userData'), 'face-models'), faceManifest, { fetch: (url, init) => net.fetch(String(url), init) })
+  : null
+const faceIndexer = faceModels && faceManifest
+  ? new FaceIndexer({
+    db: library.db,
+    model: `${faceManifest.id}@${faceManifest.version}`,
+    image: (src) => thumbnailer.rawImage(src, FACE_IMAGE_SIZE),
+    find: (img) => ai.findFaces(img),
+    ready: () => ai.facesReady,
+    log
+  })
+  : null
+if (faceModels && faceIndexer) {
+  ai.setFaceSupport({ models: faceModels, indexer: faceIndexer, clear: () => library.db.clearFaces() })
+  library.on('changed', () => faceIndexer.wake())
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1280,
@@ -180,12 +202,15 @@ ipcMain.handle(IPC.aiSetFaces, (_e, on: unknown) => {
   if (typeof on === 'boolean') ai.setFaces(on)
   return ai.status()
 })
-ipcMain.handle(IPC.aiDiskUsage, (): AiDiskUsage => ({ model: aiModels.diskBytes(), data: library.db.aiDataBytes() }))
+ipcMain.handle(IPC.aiDiskUsage, (): AiDiskUsage => ({ model: aiModels.diskBytes() + (faceModels?.diskBytes() ?? 0), data: library.db.aiDataBytes() }))
 ipcMain.handle(IPC.aiClearData, (_e, withModel: unknown) => {
   if (typeof withModel === 'boolean') ai.clearData(withModel)
   return ai.status()
 })
-ipcMain.on(IPC.aiActivity, () => indexer?.activity())
+ipcMain.on(IPC.aiActivity, () => {
+  indexer?.activity()
+  faceIndexer?.activity()
+})
 ipcMain.handle(IPC.getAppInfo, (): AppInfo => ({
   name: app.getName(),
   version: app.getVersion(),

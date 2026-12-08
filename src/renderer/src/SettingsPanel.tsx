@@ -68,6 +68,8 @@ export function SettingsPanel({ lib }: { lib: LibraryState }) {
         Place names come from GeoNames (geonames.org), licensed CC BY 4.0, and are looked up on this computer.
         <br />
         Photo search uses CLIP ViT-B/32 by OpenAI (MIT licence), converted to ONNX by Xenova, and runs on this computer.
+        <br />
+        Face recognition uses YuNet (MIT licence) and SFace (Apache 2.0 licence) from the OpenCV Zoo, and runs on this computer.
       </p>
     </section>
   )

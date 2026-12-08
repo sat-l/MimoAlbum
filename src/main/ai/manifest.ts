@@ -35,3 +35,37 @@ export function activeManifest(): ModelManifest | null {
   if (!testFile) return BUILTIN_MANIFEST
   return parseManifest(JSON.parse(readFileSync(testFile, 'utf8')))
 }
+
+const YUNET = 'https://huggingface.co/opencv/face_detection_yunet/resolve/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310'
+const SFACE = 'https://huggingface.co/opencv/face_recognition_sface/resolve/3d7082438a6e4551e840c9b2bb60b71e8da4b524'
+
+/**
+ * Face models from the OpenCV Zoo, downloaded when faces are first used: YuNet 2023mar finds faces
+ * (MIT licence), SFace 2021dec (8-bit) tells them apart (Apache 2.0). 10 MB.
+ */
+export const FACE_MANIFEST: ModelManifest = {
+  id: 'faces-yunet-sface',
+  version: 1,
+  credit: 'YuNet (MIT licence) and SFace (Apache 2.0 licence) face models from the OpenCV Zoo',
+  files: [
+    {
+      name: 'detector.onnx',
+      url: `${YUNET}/face_detection_yunet_2023mar.onnx`,
+      sha256: '8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4',
+      size: 232_589
+    },
+    {
+      name: 'recognizer.onnx',
+      url: `${SFACE}/face_recognition_sface_2021dec_int8.onnx`,
+      sha256: '2b0e941e6f16cc048c20aee0c8e31f569118f65d702914540f7bfdc14048d78a',
+      size: 9_896_933
+    }
+  ]
+}
+
+/** Tests point the app at tiny stand-in face models served from this computer. */
+export function activeFaceManifest(): ModelManifest | null {
+  const testFile = process.env.MIMO_TEST_FACE_MANIFEST
+  if (!testFile) return process.env.MIMO_TEST_AI_MANIFEST ? null : FACE_MANIFEST // never download real models in tests
+  return parseManifest(JSON.parse(readFileSync(testFile, 'utf8')))
+}

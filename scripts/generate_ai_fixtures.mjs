@@ -77,7 +77,71 @@ const text = model(
   valueInfo(12, 'text_embeds', FLOAT, ['batch_size', DIM])
 )
 
+// ---- face models -----------------------------------------------------------------------
+// Stand-ins for YuNet (detector) and SFace (recognizer), same inputs and outputs. The test "faces"
+// (tests/fixtures/faces, scripts/generate_face_fixtures.mjs) are red 32 x 32 squares on the 32 px grid
+// of a 640 x 640 photo, with a magenta patch in one quarter that tells the "people" apart.
+const FACE_INPUT = 640
+const cells = (stride) => (FACE_INPUT / stride) ** 2
+const shape = (name, dims) => int64s(name, [dims.length], dims)
+const zeros = (out, dims) => [
+  node('Expand', ['zero', `${out}_shape`], [out]),
+  shape(`${out}_shape`, dims)
+]
+// Detector: on the 32 px grid, a cell's score is how red it is ((R - G) / 255, input is BGR 0-255);
+// its box is the cell, and its 5 points sit where eyes, nose and mouth are on the recognizer's template.
+// The 8 and 16 px grids find nothing.
+const KPS_IN_CELL = [0.342, 0.462, 0.657, 0.46, 0.5, 0.641, 0.371, 0.825, 0.632, 0.823]
+const detector = model(
+  'detector',
+  node('Slice', ['input', 'r_start', 'r_end', 'axis1'], ['red']),
+  node('Slice', ['input', 'g_start', 'g_end', 'axis1'], ['green']),
+  node('Sub', ['red', 'green'], ['diff']),
+  node('Div', ['diff', 'max'], ['redness']),
+  node('AveragePool', ['redness'], ['pooled'], attrInts('kernel_shape', [32, 32]), attrInts('strides', [32, 32])),
+  node('Reshape', ['pooled', 'score_shape'], ['cls_32']),
+  node('Identity', ['cls_32'], ['obj_32']),
+  node('Expand', ['cell_box', 'box_shape'], ['bbox_32']),
+  node('Expand', ['cell_kps', 'kps_shape'], ['kps_32']),
+  ...[8, 16].flatMap((s) => [
+    ...zeros(`cls_${s}`, [1, cells(s), 1]).slice(0, 1), ...zeros(`obj_${s}`, [1, cells(s), 1]).slice(0, 1),
+    ...zeros(`bbox_${s}`, [1, cells(s), 4]).slice(0, 1), ...zeros(`kps_${s}`, [1, cells(s), 10]).slice(0, 1)
+  ]),
+  floats('zero', [], [0]),
+  ...[8, 16].flatMap((s) => [
+    shape(`cls_${s}_shape`, [1, cells(s), 1]), shape(`obj_${s}_shape`, [1, cells(s), 1]),
+    shape(`bbox_${s}_shape`, [1, cells(s), 4]), shape(`kps_${s}_shape`, [1, cells(s), 10])
+  ]),
+  int64s('r_start', [1], [2]), int64s('r_end', [1], [3]), int64s('g_start', [1], [1]), int64s('g_end', [1], [2]), int64s('axis1', [1], [1]),
+  floats('max', [], [255]),
+  shape('score_shape', [1, cells(32), 1]),
+  shape('box_shape', [1, cells(32), 4]),
+  shape('kps_shape', [1, cells(32), 10]),
+  floats('cell_box', [4], [0.5, 0.5, 0, 0]),
+  floats('cell_kps', [10], KPS_IN_CELL),
+  valueInfo(11, 'input', FLOAT, [1, 3, FACE_INPUT, FACE_INPUT]),
+  ...['cls', 'obj', 'bbox', 'kps'].flatMap((k) =>
+    [8, 16, 32].map((s) => valueInfo(12, `${k}_${s}`, FLOAT, [1, cells(s), k === 'bbox' ? 4 : k === 'kps' ? 10 : 1]))
+  )
+)
+// Recognizer: how far each quarter of the face is from plain red, times a 12 x 128 matrix. A patch
+// in a different quarter gives a very different embedding; the same quarter, the same one.
+const recognizer = model(
+  'recognizer',
+  node('Sub', ['data', 'red'], ['off_red']),
+  node('AveragePool', ['off_red'], ['quarters'], attrInts('kernel_shape', [56, 56]), attrInts('strides', [56, 56])),
+  node('Reshape', ['quarters', 'flat'], ['features']),
+  node('MatMul', ['features', 'w'], ['fc1']),
+  floats('red', [1, 3, 1, 1], [255, 0, 0]),
+  int64s('flat', [2], [1, 12]),
+  floats('w', [12, 128], Array.from({ length: 12 * 128 }, rand)),
+  valueInfo(11, 'data', FLOAT, [1, 3, 112, 112]),
+  valueInfo(12, 'fc1', FLOAT, [1, 128])
+)
+
 mkdirSync(out, { recursive: true })
 writeFileSync(join(out, 'vision.onnx'), vision)
 writeFileSync(join(out, 'text.onnx'), text)
-console.log(`wrote ${vision.length + text.length} bytes to ${out}`)
+writeFileSync(join(out, 'detector.onnx'), detector)
+writeFileSync(join(out, 'recognizer.onnx'), recognizer)
+console.log(`wrote ${vision.length + text.length + detector.length + recognizer.length} bytes to ${out}`)

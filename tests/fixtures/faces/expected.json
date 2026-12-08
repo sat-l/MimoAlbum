@@ -1,0 +1,55 @@
+{
+  "family.png": [
+    {
+      "person": "A",
+      "x": 0.2,
+      "y": 0.15,
+      "size": 0.05
+    },
+    {
+      "person": "B",
+      "x": 0.5,
+      "y": 0.15,
+      "size": 0.05
+    }
+  ],
+  "a-alone.png": [
+    {
+      "person": "A",
+      "x": 0.4,
+      "y": 0.25,
+      "size": 0.05
+    }
+  ],
+  "b-alone.png": [
+    {
+      "person": "B",
+      "x": 0.15,
+      "y": 0.4,
+      "size": 0.05
+    }
+  ],
+  "c-and-a.png": [
+    {
+      "person": "C",
+      "x": 0.2,
+      "y": 0.2,
+      "size": 0.05
+    },
+    {
+      "person": "A",
+      "x": 0.7,
+      "y": 0.2,
+      "size": 0.05
+    }
+  ],
+  "c-alone.png": [
+    {
+      "person": "C",
+      "x": 0.5,
+      "y": 0.5,
+      "size": 0.05
+    }
+  ],
+  "landscape.png": []
+}

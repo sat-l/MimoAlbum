@@ -1,6 +1,8 @@
 import { join } from 'node:path'
 import { ClipTokenizer } from '@shared/clip-tokenizer'
+import { DETECT_LENGTH, FACE_LENGTH } from '@shared/faces'
 import { Clip, TENSOR_LENGTH } from './clip'
+import { FaceModels } from './face-models'
 
 /** Messages to the AI process. Everything arriving here is checked before use. */
 export type EngineRequest =
@@ -8,6 +10,12 @@ export type EngineRequest =
   /** Images already prepared by preprocess.imageTensor (3 x 224 x 224 numbers each). */
   | { id: number; op: 'images'; tensors: Float32Array[] }
   | { id: number; op: 'text'; text: string }
+  /** Face models (detector.onnx, recognizer.onnx), loaded after CLIP when faces are on. */
+  | { id: number; op: 'loadFaces'; dir: string; gpu: boolean }
+  /** A detector input (shared/faces detectorInput). */
+  | { id: number; op: 'detect'; tensor: Float32Array }
+  /** Aligned faces (shared/faces alignFace). */
+  | { id: number; op: 'faceEmbed'; faces: Float32Array[] }
 
 export type EngineReply =
   | { id: number; ok: true; result: unknown }
@@ -18,7 +26,10 @@ export type EngineKind = 'gpu' | 'cpu'
 /** Most images in one request, and the longest text, path and search allowed. */
 export const MAX_BATCH = 32
 const MAX_PATH = 4096
-const validTensor = (v: unknown) => v instanceof Float32Array && v.length === TENSOR_LENGTH && v.every(Number.isFinite)
+const tensorOf = (length: number) => (v: unknown) => v instanceof Float32Array && v.length === length && v.every(Number.isFinite)
+const validTensor = tensorOf(TENSOR_LENGTH)
+const validFace = tensorOf(FACE_LENGTH)
+const validDetectInput = tensorOf(DETECT_LENGTH)
 const MAX_TEXT = 1000
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
@@ -29,6 +40,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
  */
 export class EngineCore {
   private clip: Clip | null = null
+  private faces: FaceModels | null = null
   kind: EngineKind | null = null
 
   async handle(req: unknown): Promise<EngineReply> {
@@ -46,6 +58,20 @@ export class EngineCore {
       if (typeof req.dir !== 'string' || req.dir.length > MAX_PATH || typeof req.gpu !== 'boolean') throw new Error('bad request')
       return this.load(req.dir, req.gpu)
     }
+    if (req.op === 'loadFaces') {
+      if (typeof req.dir !== 'string' || req.dir.length > MAX_PATH || typeof req.gpu !== 'boolean') throw new Error('bad request')
+      return this.loadFaces(req.dir, req.gpu)
+    }
+    if (req.op === 'detect' || req.op === 'faceEmbed') {
+      if (!this.faces) throw new Error('the face models are not loaded')
+      if (req.op === 'detect') {
+        if (!validDetectInput(req.tensor)) throw new Error('bad request')
+        return this.faces.detect(req.tensor as Float32Array)
+      }
+      const faces = req.faces
+      if (!Array.isArray(faces) || faces.length > MAX_BATCH || !faces.every(validFace)) throw new Error('bad request')
+      return this.faces.embed(faces as Float32Array[])
+    }
     if (!this.clip) throw new Error('the AI model is not loaded')
     if (req.op === 'images') {
       const tensors = req.tensors
@@ -57,6 +83,29 @@ export class EngineCore {
       return this.clip.embedText(req.text)
     }
     throw new Error('bad request')
+  }
+
+  /** Loads the face models, on the graphics card when CLIP got it. */
+  private async loadFaces(dir: string, gpu: boolean): Promise<EngineKind> {
+    const ort = await import('onnxruntime-node')
+    const open = async (kind: EngineKind) => {
+      const options = { executionProviders: kind === 'gpu' ? ['dml', 'cpu'] : ['cpu'] }
+      const models = new FaceModels({
+        detector: await ort.InferenceSession.create(join(dir, 'detector.onnx'), options),
+        recognizer: await ort.InferenceSession.create(join(dir, 'recognizer.onnx'), options)
+      }, ort)
+      await models.embed([new Float32Array(FACE_LENGTH)]) // fails now rather than on the first photo
+      return models
+    }
+    const wantGpu = gpu && this.kind === 'gpu'
+    try {
+      this.faces = await open(wantGpu ? 'gpu' : 'cpu')
+      return wantGpu ? 'gpu' : 'cpu'
+    } catch (e) {
+      if (!wantGpu) throw e
+      this.faces = await open('cpu')
+      return 'cpu'
+    }
   }
 
   /** Loads the model on the graphics card if asked and possible (DirectML, Windows), else the processor. */

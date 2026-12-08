@@ -31,3 +31,6 @@ installs and launches it as a smoke test. Pushing a tag such as `v0.1.0-beta.1` 
   [Xenova](https://huggingface.co/Xenova/clip-vit-base-patch32). Downloaded the first time AI is on and run on
   this computer with [ONNX Runtime](https://onnxruntime.ai) (MIT licence). The tokenizer merges
   (`src/main/ai/clip-merges.txt`) come from the same model.
+- Faces: [YuNet](https://huggingface.co/opencv/face_detection_yunet) (MIT licence) and
+  [SFace](https://huggingface.co/opencv/face_recognition_sface) (Apache 2.0 licence) from the
+  [OpenCV Zoo](https://github.com/opencv/opencv_zoo). Downloaded the first time faces are on; faces never leave this computer.
