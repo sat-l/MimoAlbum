@@ -46,6 +46,7 @@ test('opens a photo upright with its info, moves with arrow keys, closes with Es
   // Stored 64x48 with EXIF orientation 6: shown upright as 48x64.
   await expect.poll(() => img.evaluate((el) => [(el as unknown as Media).naturalWidth, (el as unknown as Media).naturalHeight])).toEqual([48, 64])
 
+  await expect(win.getByTestId('viewer-find-similar')).toHaveCount(0) // AI is off in these tests
   await win.keyboard.press('i')
   await expect(win.getByTestId('viewer-info')).toBeVisible()
   await expect(win.getByTestId('info-camera')).toHaveText('Canon EOS R6')

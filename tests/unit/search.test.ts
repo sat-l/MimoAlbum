@@ -170,11 +170,18 @@ describe('speed', () => {
     for (const q of broad) {
       const trip = () => unpackTimeline(deserialize(serialize(big.timelinePacked({ type: 'all' }, q))) as PackedTimeline)
       trip() // warm up
-      big.setFavorite([all[0]], broad.indexOf(q) % 2 === 0) // a change, so the timeline isn't reused
-      const t0 = performance.now()
-      const n = trip().length
-      const ms = performance.now() - t0
-      console.log(`${JSON.stringify(q)}: ${n} results to the UI in ${ms.toFixed(1)} ms`)
+      // The median of 5 (each after a change, so the timeline isn't reused): one sample is at the
+      // mercy of the other test files sharing the machine.
+      const times: number[] = []
+      let n = 0
+      for (let i = 0; i < 5; i++) {
+        big.setFavorite([all[0]], i % 2 === 0)
+        const t0 = performance.now()
+        n = trip().length
+        times.push(performance.now() - t0)
+      }
+      const ms = times.sort((a, b) => a - b)[2]
+      console.log(`${JSON.stringify(q)}: ${n} results to the UI in ${ms.toFixed(1)} ms (median of ${times.map((t) => t.toFixed(0)).join(', ')})`)
       expect(n).toBeGreaterThan(40_000)
       expect(ms).toBeLessThan(100)
     }

@@ -29,6 +29,41 @@ export function LibraryView({ lib, filter, query, onQuery, onPrompt, onNavigate 
   const total = stats.photos + stats.videos
   const [open, setOpen] = useState<number | null>(null)
   const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION)
+  /** Where the user was before Find similar, to go back to. */
+  const [back, setBack] = useState<{ query: LibraryQuery; id: number } | null>(null)
+  const [scrollTo, setScrollTo] = useState<number | null>(null)
+  const [menu, setMenu] = useState<{ id: number; x: number; y: number } | null>(null)
+  const canFindSimilar = !!ai?.enabled && ai.state === 'ready'
+  const findSimilar = (id: number) => {
+    setBack((b) => (query.similarTo !== undefined && b ? { ...b } : { query, id }))
+    setOpen(null)
+    setMenu(null)
+    setScrollTo(null)
+    setSelection(EMPTY_SELECTION)
+    onQuery({ similarTo: id })
+  }
+  const exitSimilar = () => {
+    onQuery(back?.query ?? {})
+    setScrollTo(back?.id ?? null)
+    setBack(null)
+  }
+  // Left Find similar some other way (typing, Clear): nothing to go back to.
+  useEffect(() => {
+    if (query.similarTo === undefined) setBack(null)
+  }, [query.similarTo])
+  useEffect(() => {
+    if (!menu) return
+    const close = () => setMenu(null)
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close()
+    window.addEventListener('pointerdown', close)
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('blur', close)
+    return () => {
+      window.removeEventListener('pointerdown', close)
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('blur', close)
+    }
+  }, [menu])
   const ids = timeline.map((t) => t[0])
   const searching = !isEmptyQuery(query)
   const album = filter.type === 'album' ? lib.albums.find((a) => a.id === filter.id) : undefined
@@ -118,7 +153,12 @@ export function LibraryView({ lib, filter, query, onQuery, onPrompt, onNavigate 
           {filter.type === 'all' && <button onClick={lib.addFolder} data-testid="import-folder">Import folder…</button>}
         </div>
       </header>
-      <SearchBar lib={lib} filter={filter} query={query} onQuery={onQuery} />
+      <SearchBar lib={lib} filter={filter} query={query} onQuery={onQuery} onExitSimilar={exitSimilar} />
+      {query.similarTo !== undefined && timeline.length === 1 && (
+        <p className="muted search-note" data-testid="similar-none">
+          {ai?.enabled ? 'No other photos look like this one yet.' : 'Find similar needs AI. Turn it on in Settings.'}
+        </p>
+      )}
       {ranked && ai?.index && ai.index.done < ai.index.total && (
         <p className="muted search-note" data-testid="search-index-note">
           Still getting to know your photos ({ai.index.done.toLocaleString()} of {ai.index.total.toLocaleString()}). Results will get better.
@@ -137,9 +177,16 @@ export function LibraryView({ lib, filter, query, onQuery, onPrompt, onNavigate 
           </p>
         </div>
       ) : (
-        <PhotoGrid ranked={ranked} items={timeline} selected={selection.selected} onTile={onTile} />
+        <PhotoGrid ranked={ranked} scrollToId={scrollTo} onTileMenu={canFindSimilar ? (id, x, y) => setMenu({ id, x, y }) : undefined} items={timeline} selected={selection.selected} onTile={onTile} />
       )}
-      {open !== null && timeline[open] && <Viewer items={timeline} index={open} onIndex={setOpen} onClose={() => setOpen(null)} />}
+      {menu && (
+        <div className="tile-menu" role="menu" style={{ left: menu.x, top: menu.y }} data-testid="tile-menu" onPointerDown={(e) => e.stopPropagation()}>
+          <button role="menuitem" onClick={() => findSimilar(menu.id)} data-testid="tile-find-similar">Find similar</button>
+        </div>
+      )}
+      {open !== null && timeline[open] && (
+        <Viewer items={timeline} index={open} onIndex={setOpen} onClose={() => setOpen(null)} onFindSimilar={canFindSimilar ? findSimilar : undefined} />
+      )}
     </section>
   )
 }

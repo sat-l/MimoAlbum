@@ -3,7 +3,8 @@ import { SemanticIndex } from '../../src/main/ai/semantic-index'
 import { LibraryDb } from '../../src/main/library/db'
 import { BEST_MATCHES, unpackTimeline } from '../../src/shared/library'
 import type { MediaMetadata } from '../../src/shared/media'
-import { MARGIN, MIN_SCORE, WORD_BONUS, rankResults } from '../../src/shared/semantic'
+import { MARGIN, MAX_SIMILAR, MIN_SCORE, MIN_SIMILAR, WORD_BONUS, rankResults, rankSimilar } from '../../src/shared/semantic'
+import { cleanQuery } from '../../src/shared/query'
 import { quantize } from '../../src/shared/vectors'
 
 const meta = (o: Partial<MediaMetadata> = {}): MediaMetadata => ({
@@ -87,6 +88,18 @@ describe('search by meaning in the library', () => {
     expect(db.searchPacked({ type: 'all' }, { kind: 'video' }, s).ranked).toBeFalsy()
   })
 
+  it('finds photos that look like one of them, with filters, and just that photo without AI', () => {
+    // All five are close in angle here; the nearer to dog (0.31), the higher: clip 0.30, beach 0.29, cat, canon.
+    const idx = index()
+    const s = idx.similarTo(id.dog)!
+    const r = db.searchPacked({ type: 'all' }, { similarTo: id.dog }, s)
+    expect(r.ranked).toBe(true)
+    expect(names(r)).toEqual(['dog', 'clip', 'beach', 'cat', 'canon'])
+    expect(names(db.searchPacked({ type: 'all' }, { similarTo: id.dog, kind: 'video' }, s))).toEqual(['clip'])
+    expect(names(db.searchPacked({ type: 'all' }, { similarTo: id.dog }, null))).toEqual(['dog'])
+    expect(idx.similarTo(9999)).toBeNull()
+  })
+
   it('embeds each search text once, and takes in new embeddings as they are saved', async () => {
     let calls = 0
     const idx = new SemanticIndex(db, M, async () => (calls++, Float32Array.of(1, 0)))
@@ -98,5 +111,24 @@ describe('search by meaning in the library', () => {
     expect(s(id.cat)).toBeCloseTo(1, 2)
     expect(s(id.dog)).toBeUndefined()
     expect(idx.size).toBe(4)
+  })
+})
+
+describe('find similar', () => {
+  it('puts the photo itself first, then near-duplicates, and leaves out what does not look alike', () => {
+    const scores = new Map([[2, 0.97], [3, 0.8], [4, 0.6], [5, 0.99]])
+    // ids newest first; 1 is the source photo, 6 isn't indexed.
+    expect(rankSimilar([5, 4, 3, 2, 1, 6], (id) => scores.get(id), 1)).toEqual([4, 0, 3, 2])
+    expect(MIN_SIMILAR).toBe(0.75)
+  })
+
+  it('shows at most MAX_SIMILAR', () => {
+    const ids = Array.from({ length: MAX_SIMILAR + 50 }, (_, i) => i + 1)
+    expect(rankSimilar(ids, () => 0.9, 1)).toHaveLength(MAX_SIMILAR)
+  })
+
+  it('checks the photo id, and ignores search text while finding similar', () => {
+    expect(cleanQuery({ similarTo: 7, text: 'dog', kind: 'photo' })).toEqual({ similarTo: 7, kind: 'photo' })
+    for (const bad of [0, -1, 1.5, '7', null]) expect(cleanQuery({ similarTo: bad })).toEqual({})
   })
 })
