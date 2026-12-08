@@ -20,13 +20,28 @@ export class AiController extends EventEmitter {
   private engineError: string | null = null
   private restarts = 0
   private indexer: Indexer | null = null
+  private clearIndex: (() => void) | null = null
+  private downloadStarted = 0
 
   constructor(
     private readonly settings: SettingsStore,
     private readonly models: ModelStore,
-    private readonly engine: AiEngine
+    private readonly engine: AiEngine,
+    /** Opt-in usage telemetry: counts and timings only. */
+    private readonly track: (name: string, props?: Record<string, number | boolean | string>) => void = () => {}
   ) {
     super()
+    let lastModelState = models.status().state
+    models.on('status', () => {
+      const state = models.status().state
+      if (state === lastModelState) return
+      if (state === 'downloading') this.downloadStarted = Date.now()
+      if (lastModelState === 'downloading' && state === 'ready') {
+        this.track('ai.model_downloaded', { seconds: Math.round((Date.now() - this.downloadStarted) / 1000), mb: Math.round(models.status().total / 1e6) })
+      }
+      if (lastModelState === 'downloading' && state === 'error') this.track('ai.model_download_failed')
+      lastModelState = state
+    })
     models.on('status', () => {
       this.emit('status', this.status())
       if (models.status().state === 'ready') void this.startEngine()
@@ -41,12 +56,12 @@ export class AiController extends EventEmitter {
   }
 
   status(): AiStatus {
-    const { enabled, gpuFound } = this.settings.get().ai
+    const { enabled, gpuFound, faces } = this.settings.get().ai
     const model = this.models.status()
-    if (!enabled) return { ...model, enabled: false, gpuFound, state: 'off', engine: null, error: undefined, index: null }
+    if (!enabled) return { ...model, enabled: false, gpuFound, faces, state: 'off', engine: null, error: undefined, index: null }
     const index = model.state === 'ready' && this.indexer ? this.indexer.status() : null
-    if (this.engineError && model.state === 'ready') return { ...model, enabled: true, gpuFound, state: 'error', error: this.engineError, engine: null, index }
-    return { ...model, enabled: true, gpuFound, engine: this.engineState, index }
+    if (this.engineError && model.state === 'ready') return { ...model, enabled: true, gpuFound, faces, state: 'error', error: this.engineError, engine: null, index }
+    return { ...model, enabled: true, gpuFound, faces, engine: this.engineState, index }
   }
 
   /** The background indexer, started whenever the AI is running. */
@@ -54,6 +69,35 @@ export class AiController extends EventEmitter {
     this.indexer = indexer
     indexer.setPaused(this.settings.get().ai.indexPaused)
     indexer.on('status', () => this.emit('status', this.status()))
+  }
+
+  /** How to delete what AI stored about the library (search index, faces, text found). */
+  setDataClearer(clear: () => void) {
+    this.clearIndex = clear
+  }
+
+  setFaces(on: boolean) {
+    this.settings.update({ ai: { faces: on } })
+    this.track('ai.faces_changed', { on })
+    this.emit('status', this.status())
+  }
+
+  /**
+   * Settings → Clear AI data. Indexing starts over if AI stays on.
+   * With the model as well, AI turns off: otherwise the model would download again at once.
+   */
+  clearData(withModel: boolean) {
+    const done = this.indexer?.status().done ?? 0
+    this.indexer?.stop()
+    this.clearIndex?.()
+    if (withModel) {
+      this.setEnabled(false)
+      this.models.remove()
+    } else if (this.engine.running) {
+      this.indexer?.start()
+    }
+    this.track('ai.data_cleared', { items: done, model: withModel })
+    this.emit('status', this.status())
   }
 
   setIndexPaused(paused: boolean) {
@@ -73,6 +117,7 @@ export class AiController extends EventEmitter {
   }
 
   setEnabled(on: boolean) {
+    if (on !== this.settings.get().ai.enabled) this.track('ai.enabled_changed', { on, gpu: this.settings.get().ai.gpuFound === true })
     this.settings.update({ ai: { enabled: on } })
     if (on) {
       this.restarts = 0
@@ -114,11 +159,14 @@ export class AiController extends EventEmitter {
     this.engineState = 'starting'
     this.emit('status', this.status())
     try {
+      const t0 = Date.now()
       this.engineState = await this.engine.start(this.models.dir, ai.gpuFound === true)
+      this.track('ai.engine_started', { engine: this.engineState, ms: Date.now() - t0 })
       log.info(`AI running on the ${this.engineState === 'gpu' ? 'graphics card' : 'processor'}`)
       this.indexer?.start()
     } catch (e) {
       log.error('AI could not start', e)
+      this.track('ai.engine_failed')
       this.engine.stop()
       this.engineState = null
       if (this.settings.get().ai.enabled) this.engineError = "The AI couldn't start on this computer. Try again, or turn AI off."

@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AiStatus, ModelManifest, ModelState } from '@shared/ai'
 import { ChecksumError, downloadFile, type DownloadOptions } from './download'
@@ -82,10 +82,15 @@ export class ModelStore extends EventEmitter {
     this.abort?.abort(new Error('cancelled'))
   }
 
+  /** Bytes the model takes on disk, including a partial download. */
+  diskBytes(): number {
+    return folderBytes(this.root)
+  }
+
   /** Deletes the model files. */
   remove() {
     this.cancel()
-    if (this.manifest) rmSync(this.dir, { recursive: true, force: true })
+    rmSync(this.root, { recursive: true, force: true })
     this.set(this.manifest ? 'missing' : 'unavailable', { received: 0 })
   }
 
@@ -104,6 +109,19 @@ export class ModelStore extends EventEmitter {
     if (state !== 'error') delete this.current.error
     this.emit('status', this.status())
   }
+}
+
+function folderBytes(dir: string): number {
+  let n = 0
+  try {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name)
+      n += e.isDirectory() ? folderBytes(p) : e.isFile() ? statSync(p).size : 0
+    }
+  } catch {
+    // missing folder: nothing used
+  }
+  return n
 }
 
 function describe(err: unknown): string {

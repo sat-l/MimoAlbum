@@ -1,5 +1,6 @@
+import { useEffect, useState } from 'react'
 import { useAiStatus } from './useAiStatus'
-import { aiReason, type AiStatus } from '@shared/ai'
+import { aiReason, formatBytes, type AiDiskUsage, type AiStatus } from '@shared/ai'
 
 const mb = (bytes: number) => `${Math.round(bytes / 1e6)} MB`
 
@@ -34,7 +35,61 @@ function IndexProgress({ index }: { index: NonNullable<AiStatus['index']> }) {
   )
 }
 
-/** Settings → AI: on/off, why it's on or off, and the model download. */
+/** Disk space used by AI, with a way to free it. */
+function AiData({ status, onStatus }: { status: AiStatus; onStatus: (s: AiStatus) => void }) {
+  const [usage, setUsage] = useState<AiDiskUsage | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  const [withModel, setWithModel] = useState(false)
+  // Look again when the download or indexing moves on (cheap: a folder listing and one query).
+  const tick = `${status.state}|${status.index?.done ?? ''}|${Math.round(status.received / 5e6)}`
+  useEffect(() => {
+    window.mimo.ai.diskUsage().then(setUsage)
+  }, [tick])
+
+  if (!usage) return null
+  const total = usage.model + usage.data
+  return (
+    <>
+      <p className="muted" data-testid="ai-disk" data-model={usage.model} data-data={usage.data}>
+        {total === 0
+          ? 'AI uses no disk space yet.'
+          : `AI uses ${formatBytes(total)} on this computer: the model ${formatBytes(usage.model)}, what it learned about your photos ${formatBytes(usage.data)}.`}{' '}
+        {!confirming && total > 0 && (
+          <button data-testid="ai-clear" onClick={() => setConfirming(true)}>Clear AI data…</button>
+        )}
+      </p>
+      {confirming && (
+        <div className="confirm" data-testid="ai-clear-confirm-box">
+          <p>
+            Delete the search index, faces and text AI found? Your photos aren't touched.
+            {status.enabled && ' AI will learn your photos again in the background.'}
+          </p>
+          <label>
+            <input type="checkbox" data-testid="ai-clear-model" checked={withModel} onChange={(e) => setWithModel(e.target.checked)} />
+            Also delete the AI model ({formatBytes(usage.model)}). AI turns off; turning it on downloads the model again.
+          </label>
+          <div className="confirm-actions">
+            <button
+              className="danger"
+              data-testid="ai-clear-confirm"
+              onClick={async () => {
+                onStatus(await window.mimo.ai.clearData(withModel))
+                setConfirming(false)
+                setWithModel(false)
+                setUsage(await window.mimo.ai.diskUsage())
+              }}
+            >
+              Clear AI data
+            </button>
+            <button data-testid="ai-clear-cancel" onClick={() => setConfirming(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
+/** Settings → AI: on/off and why, faces, the model download, indexing, and disk space. */
 export function AiSettings() {
   const [status, setStatus] = useAiStatus()
 
@@ -72,6 +127,24 @@ export function AiSettings() {
       {status.state === 'downloading' && status.total > 0 && (
         <progress data-testid="ai-download-progress" max={status.total} value={status.received} />
       )}
+      <label className={status.enabled ? '' : 'muted'}>
+        <input
+          type="checkbox"
+          data-testid="ai-faces"
+          checked={status.faces}
+          disabled={!status.enabled}
+          onChange={(e) => {
+            const on = e.target.checked
+            setStatus({ ...status, faces: on }) // show the change at once
+            window.mimo.ai.setFaces(on).then(setStatus)
+          }}
+        />
+        Recognize faces, to find photos of the same person
+      </label>
+      <p className="muted" data-testid="ai-faces-note">
+        {status.enabled ? 'Faces stay on this computer.' : 'Needs AI to be on.'}
+      </p>
+      <AiData status={status} onStatus={setStatus} />
     </>
   )
 }

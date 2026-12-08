@@ -11,7 +11,7 @@
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "lint": "eslint .",
-    "test": "vitest run",
+    "test": "vitest run --exclude '**/*.speed.test.ts' && vitest run --no-file-parallelism speed.test",
     "test:e2e": "playwright test",
     "check": "npm run typecheck && npm run lint && npm test",
     "dist:win": "npm run build && electron-builder --win --publish never"

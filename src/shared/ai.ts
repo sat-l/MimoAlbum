@@ -41,6 +41,24 @@ export interface AiStatus {
   engine: 'gpu' | 'cpu' | 'starting' | null
   /** Indexing progress, once AI is on and the model is installed. */
   index: IndexStatus | null
+  /** The face recognition switch (only has an effect while AI is on). */
+  faces: boolean
+}
+
+/** Disk space AI uses, in bytes. */
+export interface AiDiskUsage {
+  /** The downloaded model (including a partial download). */
+  model: number
+  /** What AI learned about the library: search index, faces, text found. */
+  data: number
+}
+
+/** "0 MB", "4.2 MB", "153 MB", "1.2 GB". */
+export function formatBytes(bytes: number): string {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`
+  const mb = bytes / 1e6
+  if (bytes > 0 && mb < 10) return `${Math.max(0.1, Math.round(mb * 10) / 10)} MB`
+  return `${Math.round(mb)} MB`
 }
 
 export interface IndexStatus {
