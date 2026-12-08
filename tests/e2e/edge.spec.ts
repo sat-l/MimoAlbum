@@ -1,8 +1,9 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { launchApp, stubFolderPicker } from './helpers'
+import { copyTree } from '../copy-tree'
 
 /** Edge-case fixtures: orientations 1-8, nested folders, duplicates, Unicode names. */
 const EDGE = resolve('tests/fixtures/edge')
@@ -38,7 +39,8 @@ async function open(name: string) {
 async function importAs(folderName: string) {
   root = mkdtempSync(join(tmpdir(), 'mimo-e2e-edge-'))
   const photos = join(root, folderName)
-  cpSync(EDGE, photos, { recursive: true })
+  copyTree(EDGE, photos)
+  expect(existsSync(join(photos, 'Café – été 日本 🎉.jpg'))).toBe(true)
   app = await launchApp(join(root, 'profile'))
   win = await app.firstWindow()
   await win.evaluate(() => {

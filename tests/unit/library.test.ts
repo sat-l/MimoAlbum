@@ -1,9 +1,10 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, utimesSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { LibraryDb } from '../../src/main/library/db'
 import { Library } from '../../src/main/library/library'
+import { copyTree } from '../copy-tree'
 import type { ScanProgress } from '../../src/shared/library'
 
 const FIXTURES = join(__dirname, '..', 'fixtures', 'media')
@@ -103,7 +104,8 @@ describe('Unicode folder names', () => {
     const edge = join(__dirname, '..', 'fixtures', 'edge')
     const expected = Object.keys(JSON.parse(readFileSync(join(edge, 'expected.json'), 'utf8')))
     const photos = join(dir, 'Fotos ünïcode 写真 🎉')
-    cpSync(edge, photos, { recursive: true })
+    copyTree(edge, photos) // not cpSync: it mangles non-ASCII paths on Windows
+    expect(existsSync(join(photos, 'Café – été 日本 🎉.jpg'))).toBe(true)
     const events: ScanProgress[] = []
     lib.on('progress', (p: ScanProgress) => events.push(p))
     await lib.addFolder(photos)
