@@ -5,6 +5,43 @@ export interface LibraryFolder {
   path: string
   addedAt: string
   itemCount: number
+  /** Set when the last scan couldn't read the folder. Its items stay in the library meanwhile. */
+  problem?: FolderProblem
+}
+
+/** Why a folder can't be read. */
+export type FolderProblem = 'missing' | 'no-permission' | 'not-a-folder' | 'unreadable'
+
+/** Thrown when a folder can't be imported or scanned. */
+export class FolderError extends Error {
+  constructor(readonly problem: FolderProblem, readonly path: string) {
+    super(`${folderProblemText(problem)}: ${path}`)
+  }
+}
+
+/** Maps a file-system error (ENOENT, EACCES, ...) to a FolderProblem. */
+export function folderProblem(err: unknown): FolderProblem {
+  if (err instanceof FolderError) return err.problem
+  const code = (err as { code?: unknown } | null)?.code
+  if (code === 'ENOENT' || code === 'ENODEV' || code === 'ENXIO' || code === 'EHOSTDOWN' || code === 'ENETUNREACH') return 'missing'
+  if (code === 'EACCES' || code === 'EPERM') return 'no-permission'
+  if (code === 'ENOTDIR') return 'not-a-folder'
+  return 'unreadable'
+}
+
+export function folderProblemText(p: FolderProblem): string {
+  switch (p) {
+    case 'missing': return 'Folder not found. The drive may be unplugged, or the folder was moved or renamed'
+    case 'no-permission': return 'MimoAlbum doesn’t have permission to read this folder'
+    case 'not-a-folder': return 'This is a file, not a folder'
+    default: return 'This folder couldn’t be read'
+  }
+}
+
+/** Result of "Import folder…": the folders now in the library, and any picks that failed. */
+export interface AddFoldersResult {
+  folders: LibraryFolder[]
+  failed: { path: string; problem: FolderProblem }[]
 }
 
 export interface LibraryStats {

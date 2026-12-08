@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Album, LibraryFilter, LibraryFolder, LibraryStats, ScanProgress, Tag, TimelineEntry } from '@shared/library'
+import type { AddFoldersResult, Album, LibraryFilter, LibraryFolder, LibraryStats, ScanProgress, Tag, TimelineEntry } from '@shared/library'
 import type { Camera, LibraryQuery } from '@shared/query'
 
 /** Live library state for the current view, kept up to date by events from main. */
@@ -57,17 +57,22 @@ export function useLibrary(filter: LibraryFilter, query: LibraryQuery = {}) {
     }
   }, [refresh])
 
+  /** Folders from the last "Import folder…" that couldn't be imported, until dismissed. */
+  const [importFailures, setImportFailures] = useState<AddFoldersResult['failed']>([])
   const addFolder = useCallback(async () => {
-    const f = await window.mimo.library.addFolder()
-    if (f) setFolders(f)
+    const r = await window.mimo.library.addFolder()
+    if (!r) return
+    setFolders(r.folders)
+    setImportFailures(r.failed)
   }, [])
+  const dismissImportFailures = useCallback(() => setImportFailures([]), [])
 
   const removeFolder = useCallback(async (id: number) => {
     setFolders(await window.mimo.library.removeFolder(id))
     refresh()
   }, [refresh])
 
-  return { folders, stats, progress, loaded, timeline, albums, tags, cameras, queryMs, addFolder, removeFolder, cancel: window.mimo.library.cancelScan, refresh }
+  return { folders, stats, progress, loaded, timeline, albums, tags, cameras, queryMs, importFailures, dismissImportFailures, addFolder, removeFolder, cancel: window.mimo.library.cancelScan, refresh }
 }
 
 export type LibraryState = ReturnType<typeof useLibrary>

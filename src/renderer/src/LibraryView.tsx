@@ -5,6 +5,7 @@ import { PhotoGrid } from './PhotoGrid'
 import { Viewer } from './Viewer'
 import { SelectionBar } from './SelectionBar'
 import { SearchBar } from './SearchBar'
+import { FolderNotices } from './FolderNotices'
 import { isEmptyQuery, type LibraryQuery } from '@shared/query'
 import type { PromptRequest } from './Prompt'
 import type { View } from './App'
@@ -78,6 +79,7 @@ export function LibraryView({ lib, filter, query, onQuery, onPrompt, onNavigate 
   if (filter.type === 'all' && total === 0 && !progress) {
     return (
       <section className="library">
+        <FolderNotices lib={lib} />
         <div className="empty" data-testid="library-empty">
           <h1>Your library is empty</h1>
           <p>Import a folder of photos and videos to get started. Your files stay where they are.</p>
@@ -90,6 +92,7 @@ export function LibraryView({ lib, filter, query, onQuery, onPrompt, onNavigate 
   return (
     <section className="library">
       {progress && <ScanBar lib={lib} />}
+      <FolderNotices lib={lib} />
       <header className="library-header">
         <h1 data-testid="view-title">{title}</h1>
         <span

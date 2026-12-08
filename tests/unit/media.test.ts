@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { FolderError, folderProblem, folderProblemText } from '../../src/shared/library'
 import {
   fromExifTags,
   fromProbe,
@@ -111,5 +112,18 @@ describe('fromProbe', () => {
 
   it('returns nulls for garbage', () => {
     expect(fromProbe('x')).toEqual({ width: null, height: null, durationSec: null, capturedAt: null, gps: null, make: null, model: null })
+  })
+})
+
+describe('folderProblem', () => {
+  it.each([
+    ['ENOENT', 'missing'], ['ENODEV', 'missing'], ['EACCES', 'no-permission'], ['EPERM', 'no-permission'],
+    ['ENOTDIR', 'not-a-folder'], ['EIO', 'unreadable'], [undefined, 'unreadable']
+  ])('%s -> %s', (code, problem) => {
+    expect(folderProblem(Object.assign(new Error('x'), { code }))).toBe(problem)
+  })
+  it('keeps the problem of a FolderError and explains each one', () => {
+    expect(folderProblem(new FolderError('no-permission', '/x'))).toBe('no-permission')
+    for (const p of ['missing', 'no-permission', 'not-a-folder', 'unreadable'] as const) expect(folderProblemText(p).length).toBeGreaterThan(10)
   })
 })

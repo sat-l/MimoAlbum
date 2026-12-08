@@ -1,5 +1,5 @@
 import type { Settings } from './settings'
-import type { Album, LibraryFilter, LibraryFolder, LibraryStats, MediaDetail, MediaSummary, ScanProgress, Tag, TimelineEntry } from './library'
+import type { AddFoldersResult, Album, LibraryFilter, LibraryFolder, LibraryStats, MediaDetail, MediaSummary, ScanProgress, Tag, TimelineEntry } from './library'
 import type { Camera, LibraryQuery } from './query'
 
 export const IPC = {
@@ -53,8 +53,8 @@ export interface MimoApi {
   track(name: string, props?: Record<string, string | number | boolean>): void
   library: {
     folders(): Promise<LibraryFolder[]>
-    /** Opens the folder picker. Resolves to the folders list, or null if the user cancelled. */
-    addFolder(): Promise<LibraryFolder[] | null>
+    /** Opens the folder picker. Resolves to the folders list and any picks that failed, or null if cancelled. */
+    addFolder(): Promise<AddFoldersResult | null>
     removeFolder(id: number): Promise<LibraryFolder[]>
     stats(): Promise<LibraryStats>
     list(offset: number, limit: number): Promise<MediaSummary[]>

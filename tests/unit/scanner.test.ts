@@ -134,7 +134,7 @@ describe('scanFolder', () => {
   it('keeps the library intact when the folder is unavailable (e.g. unplugged drive)', async () => {
     await scanFolder(db, folderId, join(dir, 'photos'))
     renameSync(join(dir, 'photos'), join(dir, 'unplugged'))
-    await expect(scanFolder(db, folderId, join(dir, 'photos'))).rejects.toThrow(/not available/)
+    await expect(scanFolder(db, folderId, join(dir, 'photos'))).rejects.toThrow(/Folder not found/)
     expect(db.stats().photos + db.stats().videos).toBe(MEDIA_COUNT)
     // Plugged back in: nothing to redo.
     renameSync(join(dir, 'unplugged'), join(dir, 'photos'))
