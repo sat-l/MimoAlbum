@@ -10,7 +10,9 @@ import { launchApp, stubFolderPicker } from './helpers'
 // Tiny stand-in models (tests/fixtures/ai), served from this computer. The real model is never downloaded in tests.
 const files: Record<string, Buffer> = {
   'vision.onnx': readFileSync(resolve('tests/fixtures/ai/vision.onnx')),
-  'text.onnx': readFileSync(resolve('tests/fixtures/ai/text.onnx'))
+  'text.onnx': readFileSync(resolve('tests/fixtures/ai/text.onnx')),
+  'detector.onnx': readFileSync(resolve('tests/fixtures/ai/detector.onnx')),
+  'recognizer.onnx': readFileSync(resolve('tests/fixtures/ai/recognizer.onnx'))
 }
 let server: Server
 let root: string
@@ -53,11 +55,22 @@ test.afterEach(async ({}, info) => {
 function manifest(damaged = false): string {
   const file = join(root, 'manifest.json')
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const entries = Object.entries(files).map(([name, body]) => ({
+  const entries = Object.entries(files).filter(([name]) => name === 'vision.onnx' || name === 'text.onnx').map(([name, body]) => ({
     name, url: `${base}/${name}`, size: body.length,
     sha256: damaged && name === 'vision.onnx' ? '0'.repeat(64) : createHash('sha256').update(body).digest('hex')
   }))
   writeFileSync(file, JSON.stringify({ id: 'test-model', version: 1, credit: 'test', files: entries }))
+  return file
+}
+
+/** A manifest for the stand-in face models. */
+function faceManifest(): string {
+  const file = join(root, 'face-manifest.json')
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const entries = ['detector.onnx', 'recognizer.onnx'].map((name) => ({
+    name, url: `${base}/${name}`, size: files[name].length, sha256: createHash('sha256').update(files[name]).digest('hex')
+  }))
+  writeFileSync(file, JSON.stringify({ id: 'test-faces', version: 1, credit: 'test', files: entries }))
   return file
 }
 
@@ -302,3 +315,35 @@ test('shows disk used and clears AI data: the index starts over; with the model,
   await expect(disk).toHaveAttribute('data-data', '0')
   await expect(disk).toContainText('no disk space')
 })
+
+test('finds faces in the background; turning faces off deletes them, on finds them again', async () => {
+  test.setTimeout(120_000)
+  const photos = join(root, 'photos')
+  cpSync(resolve('tests/fixtures/faces'), photos, { recursive: true })
+  app = await launchApp(join(root, 'profile'), { MIMO_TEST_GPU: '1', MIMO_TEST_AI_MANIFEST: manifest(), MIMO_TEST_FACE_MANIFEST: faceManifest() })
+  win = await app.firstWindow()
+  await stubFolderPicker(app, [photos])
+  await win.getByTestId('import-folder').click()
+  await expect(win.getByTestId('photo-grid')).toHaveAttribute('data-items', '6')
+  await win.getByTestId('nav-settings').click()
+
+  // 6 generated photos, 7 made-up faces (see tests/fixtures/faces/expected.json).
+  const status = win.getByTestId('ai-faces-status')
+  await expect(status).toHaveAttribute('data-loaded', '1', { timeout: 60_000 })
+  await expect(status).toHaveAttribute('data-done', '6', { timeout: 60_000 })
+  await expect(status).toHaveAttribute('data-found', '7')
+  await expect(status).toContainText('All 6 photos looked at for faces: 7 faces found')
+  const disk = win.getByTestId('ai-disk')
+  const withFaces = Number(await disk.getAttribute('data-data'))
+
+  // Off: face data is deleted (less on disk), the status goes away.
+  await win.getByTestId('ai-faces').uncheck()
+  await expect(status).toHaveCount(0)
+  await expect.poll(async () => Number(await disk.getAttribute('data-data'))).toBeLessThan(withFaces)
+
+  // On again: found again, without downloading anything.
+  await win.getByTestId('ai-faces').check()
+  await expect(status).toHaveAttribute('data-found', '7', { timeout: 60_000 })
+  await expect(status).toHaveAttribute('data-done', '6')
+})
+

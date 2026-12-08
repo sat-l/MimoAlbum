@@ -35,13 +35,43 @@ function IndexProgress({ index }: { index: NonNullable<AiStatus['index']> }) {
   )
 }
 
+/** Face models download and face indexing, under the faces switch. */
+function FaceProgress({ f }: { f: NonNullable<AiStatus['faceStatus']> }) {
+  let text: string
+  if (f.state === 'downloading') text = `Downloading the face models: ${mb(f.received)} of ${mb(f.total)}.`
+  else if (f.state === 'error') text = f.error ?? "Face recognition couldn't start."
+  else if (!f.loaded || !f.index) text = 'Starting face recognition…'
+  else {
+    const { done, total, found = 0 } = f.index
+    const faces = `${count(found)} face${found === 1 ? '' : 's'} found`
+    text = done >= total
+      ? `All ${count(total)} photos looked at for faces: ${faces}.`
+      : `${f.index.paused ? 'Paused' : 'Looking for faces'}: ${count(done)} of ${count(total)} photos, ${faces}.`
+  }
+  return (
+    <p className="muted" data-testid="ai-faces-status" data-state={f.state} data-loaded={f.loaded ? '1' : '0'}
+      data-done={f.index?.done ?? ''} data-total={f.index?.total ?? ''} data-found={f.index?.found ?? ''}>
+      {text}
+      {f.state === 'error' && (
+        <>
+          {' '}
+          <button data-testid="ai-faces-retry" onClick={() => window.mimo.ai.retry()}>Try again</button>
+        </>
+      )}
+      {f.state === 'downloading' && f.total > 0 && <progress max={f.total} value={f.received} />}
+      {f.index && f.index.done < f.index.total && <progress max={f.index.total} value={f.index.done} />}
+    </p>
+  )
+}
+
 /** Disk space used by AI, with a way to free it. */
 function AiData({ status, onStatus }: { status: AiStatus; onStatus: (s: AiStatus) => void }) {
   const [usage, setUsage] = useState<AiDiskUsage | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [withModel, setWithModel] = useState(false)
   // Look again when the download or indexing moves on (cheap: a folder listing and one query).
-  const tick = `${status.state}|${status.index?.done ?? ''}|${Math.round(status.received / 5e6)}`
+  const f = status.faceStatus
+  const tick = `${status.state}|${status.index?.done ?? ''}|${Math.round(status.received / 5e6)}|${f?.state ?? ''}|${f?.index?.done ?? ''}|${status.faces}`
   useEffect(() => {
     window.mimo.ai.diskUsage().then(setUsage)
   }, [tick])
@@ -142,8 +172,9 @@ export function AiSettings() {
         Recognize faces, to find photos of the same person
       </label>
       <p className="muted" data-testid="ai-faces-note">
-        {status.enabled ? 'Faces stay on this computer.' : 'Needs AI to be on.'}
+        {status.enabled ? 'Faces stay on this computer. Turning this off deletes everything about faces.' : 'Needs AI to be on.'}
       </p>
+      {status.faces && status.faceStatus && <FaceProgress f={status.faceStatus} />}
       <AiData status={status} onStatus={setStatus} />
     </>
   )

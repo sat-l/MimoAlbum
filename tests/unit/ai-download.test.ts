@@ -10,6 +10,7 @@ import { EventEmitter } from 'node:events'
 import { AiController } from '../../src/main/ai/controller'
 import type { AiEngine } from '../../src/main/ai/engine'
 import type { Indexer } from '../../src/main/ai/indexer'
+import type { FaceIndexer } from '../../src/main/ai/face-indexer'
 import { ModelStore } from '../../src/main/ai/models'
 import { SettingsStore } from '../../src/main/settings-store'
 import { formatBytes, type ModelFile, type ModelManifest } from '../../src/shared/ai'
@@ -188,6 +189,11 @@ describe('AI settings controls', () => {
     stop() {
       this.running = false
     }
+    faceLoads = 0
+    async loadFaces() {
+      this.faceLoads++
+      return 'cpu' as const
+    }
   }
   class FakeIndexer extends EventEmitter {
     log: string[] = []
@@ -218,6 +224,53 @@ describe('AI settings controls', () => {
     await new Promise<void>((resolve) => ai.on('status', (s) => s.engine === 'cpu' && resolve()))
     return { settings, models, engine, ai, indexer, events, cleared: () => cleared }
   }
+
+  async function withFaces() {
+    const s = await setup()
+    const faceModels = new ModelStore(join(dir, 'face-models'), { id: 'faces', version: 1, credit: 'test', files: [file({ name: 'detector.onnx' })] })
+    const faceIndexer = new FakeIndexer()
+    let facesCleared = 0
+    s.ai.setFaceSupport({ models: faceModels, indexer: faceIndexer as unknown as FaceIndexer, clear: () => facesCleared++ })
+    s.ai.retry() // what a restart does: picks up faces
+    await new Promise<void>((resolve) => {
+      const check = () => s.ai.status().faceStatus?.loaded && resolve()
+      s.ai.on('status', check)
+      check()
+    })
+    return { ...s, faceModels, faceIndexer, facesCleared: () => facesCleared }
+  }
+
+  it('starts face recognition after the AI: downloads the face models, loads them, looks for faces', async () => {
+    const { ai, engine, faceModels, faceIndexer } = await withFaces()
+    expect(faceModels.status().state).toBe('ready')
+    expect(engine.faceLoads).toBe(1)
+    expect(faceIndexer.log).toContain('start')
+    expect(ai.facesReady).toBe(true)
+    expect(ai.status().faceStatus).toMatchObject({ state: 'ready', loaded: true })
+  })
+
+  it('turning faces off stops looking and deletes all face data; on again starts over', async () => {
+    const { ai, faceIndexer, facesCleared, engine } = await withFaces()
+    faceIndexer.log = []
+    ai.setFaces(false)
+    expect(facesCleared()).toBe(1)
+    expect(faceIndexer.log).toEqual(['stop'])
+    expect(ai.status().faceStatus).toBeNull()
+    ai.setFaces(true)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(faceIndexer.log).toEqual(['stop', 'start'])
+    expect(engine.faceLoads).toBe(1) // still loaded in the AI process
+  })
+
+  it('Clear AI data deletes face data too; with the models, the face models go as well', async () => {
+    const { ai, faceModels, facesCleared } = await withFaces()
+    ai.clearData(false)
+    expect(facesCleared()).toBe(1)
+    expect(faceModels.status().state).toBe('ready')
+    ai.clearData(true)
+    expect(facesCleared()).toBe(2)
+    expect(faceModels.diskBytes()).toBe(0)
+  })
 
   it('turns face recognition on and off, and remembers it', async () => {
     const { ai } = await setup()

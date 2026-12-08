@@ -139,20 +139,42 @@ export class Thumbnailer {
   }
 
   private async render(src: ThumbSource, variant: Variant): Promise<Buffer> {
-    if (src.kind === 'video') return resize(sharp(await this.videoFrame(src)), variant)
+    return resize(await this.decode(src), variant)
+  }
+
+  /** The item, upright, ready for sharp: decoded from HEIC, a RAW file's preview, or a video frame. */
+  private async decode(src: ThumbSource): Promise<Sharp> {
+    if (src.kind === 'video') return sharp(await this.videoFrame(src))
     const ext = extensionOf(src.path)
     if (HEIC_EXTENSIONS.has(ext)) {
       const raw = await this.decodeHeic(src.path)
-      return resize(applyOrientation(sharp(raw.data, { raw: { width: raw.width, height: raw.height, channels: 4 } }), src.orientation), variant)
+      return applyOrientation(sharp(raw.data, { raw: { width: raw.width, height: raw.height, channels: 4 } }), src.orientation)
     }
     if (RAW_EXTENSIONS.has(ext)) {
       // Use the preview JPEG the camera embedded; it does not carry the orientation itself.
       const preview = await exifr.thumbnail(await readFile(src.path))
       if (!preview) throw new Error('no embedded preview')
-      return resize(applyOrientation(sharp(Buffer.from(preview)), src.orientation), variant)
+      return applyOrientation(sharp(Buffer.from(preview)), src.orientation)
     }
     // Read the file ourselves so no handle stays open. sharp applies EXIF orientation with rotate().
-    return resize(sharp(await readFile(src.path), { failOn: 'none', animated: false }).rotate(), variant)
+    return sharp(await readFile(src.path), { failOn: 'none', animated: false }).rotate()
+  }
+
+  /**
+   * A photo for finding faces: upright, at most `size` px on its longest side, packed RGB bytes.
+   * Bigger than a thumbnail (faces in group photos are small), and kept in memory only, never cached.
+   */
+  async rawImage(src: ThumbSource, size: number): Promise<{ data: Uint8Array; width: number; height: number }> {
+    return this.schedule(async () => {
+      // The same chain as thumbnails (decode, then resize), which the orientation tests cover.
+      const { data, info } = await (await this.decode(src))
+        .resize(size, size, { fit: 'inside', withoutEnlargement: true })
+        .removeAlpha()
+        .toColourspace('srgb')
+        .raw()
+        .toBuffer({ resolveWithObject: true })
+      return { data: new Uint8Array(data.buffer, data.byteOffset, data.length), width: info.width, height: info.height }
+    })
   }
 
   /**

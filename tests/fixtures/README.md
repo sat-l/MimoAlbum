@@ -46,4 +46,11 @@ Expected values are in `edge/expected.json`, keyed by path relative to `edge/`
 ## ai/
 Tiny stand-in CLIP models (`vision.onnx`, `text.onnx`; 8-number embeddings, 3 KB in total) with the same
 inputs and outputs as the real ones, so tests run the whole AI path without the 154 MB download.
+Also stand-in face models (`detector.onnx` for YuNet, `recognizer.onnx` for SFace, same inputs and outputs):
+the detector sees a face in any red 32 x 32 square on the 32 px grid of a 640 x 640 photo; the recognizer
+tells "people" apart by which quarter of the face has a magenta patch.
 Regenerate with `node scripts/generate_ai_fixtures.mjs`.
+
+## faces/
+Photos of made-up "people" for the stand-in face models (never real faces): 6 photos, 7 faces of 3 people.
+Who is where is in `faces/expected.json`. Regenerate with `node scripts/generate_face_fixtures.mjs`.

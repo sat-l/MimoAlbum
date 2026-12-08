@@ -9,13 +9,23 @@ import { basename, dirname as parentDir } from 'node:path'
 import type { ThumbSource } from '../thumbs/thumbnailer'
 import { cameraLabel, foldText, likePattern, searchWords, type Camera, type LibraryQuery } from '@shared/query'
 
-const SCHEMA_VERSION = 4
+const SCHEMA_VERSION = 5
 
 /** Identifies the version of a file an embedding was made from (size and whole milliseconds). */
 const sourceKey = (size: number, mtimeMs: number) => `${size}|${Math.round(mtimeMs)}`
 const SOURCE_SQL = "(m.size || '|' || CAST(ROUND(m.mtime_ms) AS INTEGER))"
 
 /** GPS -> place label ("Paris, Île-de-France, France"), or null when nowhere near a known place. */
+/** A face as stored: box as fractions of the photo (0-1), detector score, quantized embedding. */
+export interface StoredFace {
+  x: number
+  y: number
+  w: number
+  h: number
+  score: number
+  vec: Uint8Array
+}
+
 export type Geocoder = (lat: number, lon: number) => string | null
 
 /** The first schema. Exported so tests can build a v1 library and check the upgrade. */
@@ -140,6 +150,25 @@ export class LibraryDb {
           source TEXT NOT NULL,
           vec BLOB
         );
+      `)
+    }
+    if (version < 5) {
+      // Faces (#28). face_scans: photos looked at (with or without faces), like embeddings' model and
+      // source. faces: each face found, its box as fractions of the photo, and its embedding.
+      this.db.exec(`
+        CREATE TABLE face_scans (
+          media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+          model TEXT NOT NULL,
+          source TEXT NOT NULL
+        );
+        CREATE TABLE faces (
+          id INTEGER PRIMARY KEY,
+          media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+          x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
+          score REAL NOT NULL,
+          vec BLOB NOT NULL
+        );
+        CREATE INDEX faces_media ON faces(media_id);
       `)
     }
     this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
@@ -510,8 +539,59 @@ export class LibraryDb {
 
   /** Bytes used by what AI stored about the library. */
   aiDataBytes(): number {
-    const r = this.stmt('SELECT COALESCE(SUM(LENGTH(vec)), 0) + COUNT(*) * 40 AS n FROM embeddings').get() as { n: number }
+    const r = this.stmt(
+      `SELECT (SELECT COALESCE(SUM(LENGTH(vec)), 0) + COUNT(*) * 40 FROM embeddings)
+            + (SELECT COALESCE(SUM(LENGTH(vec)), 0) + COUNT(*) * 50 FROM faces)
+            + (SELECT COUNT(*) * 40 FROM face_scans) AS n`
+    ).get() as { n: number }
     return r.n
+  }
+
+  // ---- Faces ---------------------------------------------------------------------------------
+
+  /** Photos (not videos) not looked at for faces by this model since they last changed, newest first. */
+  faceQueue(model: string, limit: number): ThumbSource[] {
+    return (this.stmt(
+      `SELECT m.id, m.path, m.kind, m.size, m.mtime_ms, m.orientation, m.duration_sec FROM media m
+       LEFT JOIN face_scans s ON s.media_id = m.id
+       WHERE m.kind = 'photo' AND (s.media_id IS NULL OR s.model != ? OR s.source != ${SOURCE_SQL})
+       ORDER BY m.sort_key DESC, m.id DESC LIMIT ?`
+    ).all(model, limit) as { id: number; path: string; kind: 'photo' | 'video'; size: number; mtime_ms: number; orientation: number; duration_sec: number | null }[])
+      .map((r) => ({ id: r.id, path: r.path, kind: r.kind, size: r.size, mtimeMs: r.mtime_ms, orientation: r.orientation, durationSec: r.duration_sec }))
+  }
+
+  /** Records what was found in each photo (an empty list: no faces, or unreadable), replacing earlier results. */
+  saveFaces(model: string, rows: { src: ThumbSource; faces: StoredFace[] }[]) {
+    const scan = this.stmt('INSERT OR REPLACE INTO face_scans (media_id, model, source) SELECT id, ?, ? FROM media WHERE id = ?')
+    const drop = this.stmt('DELETE FROM faces WHERE media_id = ?')
+    const put = this.stmt('INSERT INTO faces (media_id, x, y, w, h, score, vec) SELECT id, ?, ?, ?, ?, ?, ? FROM media WHERE id = ?')
+    this.transaction(() => {
+      for (const { src, faces } of rows) {
+        scan.run(model, sourceKey(src.size, src.mtimeMs), src.id)
+        drop.run(src.id)
+        for (const f of faces) put.run(f.x, f.y, f.w, f.h, f.score, f.vec, src.id)
+      }
+    })
+  }
+
+  /** Photos looked at for faces by this model, out of all photos, and faces found. */
+  faceCounts(model: string): { done: number; total: number; faces: number } {
+    const r = this.stmt(
+      `SELECT COUNT(*) AS total, COUNT(s.media_id) AS done, (SELECT COUNT(*) FROM faces) AS faces FROM media m
+       LEFT JOIN face_scans s ON s.media_id = m.id AND s.model = ? AND s.source = ${SOURCE_SQL}
+       WHERE m.kind = 'photo'`
+    ).get(model) as { total: number; done: number; faces: number }
+    return { done: r.done, total: r.total, faces: r.faces }
+  }
+
+  /** The faces found in a photo, biggest first. */
+  facesIn(mediaId: number): (StoredFace & { id: number })[] {
+    return this.stmt('SELECT id, x, y, w, h, score, vec FROM faces WHERE media_id = ? ORDER BY w * h DESC').all(mediaId) as unknown as (StoredFace & { id: number })[]
+  }
+
+  /** Deletes everything about faces (faces turned off, or Clear AI data). */
+  clearFaces() {
+    this.db.exec('DELETE FROM faces; DELETE FROM face_scans;')
   }
 
   /** Deletes the AI index (Settings → Clear AI data). */
