@@ -196,3 +196,37 @@ describe('background indexer', () => {
     ix.stop()
   })
 })
+
+describe('background indexer wake-ups', () => {
+  it('never misses new files that arrive while it is going idle', async () => {
+    const db = new LibraryDb(':memory:')
+    const folder = db.addFolder('/p').id
+    let ix: Indexer | null = null
+    const ix2 = new Indexer({
+      db: {
+        embeddingCounts: (m) => db.embeddingCounts(m),
+        saveEmbeddings: (m, r) => db.saveEmbeddings(m, r),
+        // The file arrives (and wake() is called) right after the indexer finds the queue empty.
+        embeddingQueue: (m, n) => {
+          const q = db.embeddingQueue(m, n)
+          if (q.length === 0 && db.embeddingCounts(m).total === 0) {
+            db.upsertMedia(folder, '/p/late.jpg', 1, 1, meta())
+            ix?.wake()
+          }
+          return q
+        }
+      },
+      model: M1, idleMs: 0,
+      thumbnail: async (src) => `${src.path}.webp`,
+      videoFrames: async () => [],
+      embed: async (inputs) => inputs.map(() => unit(1, 2)),
+      ready: () => true
+    })
+    ix = ix2
+    ix2.start()
+    for (let i = 0; i < 100 && ix2.status().done < 1; i++) await new Promise((r) => setTimeout(r, 5))
+    expect(ix2.status()).toMatchObject({ done: 1, total: 1 })
+    ix2.stop()
+    db.close()
+  })
+})

@@ -36,6 +36,8 @@ export class Indexer extends EventEmitter {
   private lastActivity = 0
   private counts = { done: 0, total: 0 }
   private wakeUp: (() => void) | null = null
+  /** A wake() that came while the loop wasn't asleep: the next sleep returns at once. */
+  private woken = false
 
   constructor(private readonly deps: IndexerDeps) {
     super()
@@ -70,7 +72,8 @@ export class Indexer extends EventEmitter {
   /** Something changed (new files, a restart): look for work again. */
   wake() {
     this.refreshCounts()
-    this.wakeUp?.()
+    if (this.wakeUp) this.wakeUp()
+    else this.woken = true
   }
 
   private refreshCounts() {
@@ -79,6 +82,10 @@ export class Indexer extends EventEmitter {
   }
 
   private sleep(ms: number) {
+    if (this.woken) {
+      this.woken = false
+      return Promise.resolve()
+    }
     return new Promise<void>((resolve) => {
       const done = () => {
         clearTimeout(t)
@@ -105,6 +112,7 @@ export class Indexer extends EventEmitter {
           await this.sleep(idleMs - quietFor)
           continue
         }
+        this.woken = false // about to look at the queue, which sees everything that came before
         const batch = this.deps.db.embeddingQueue(this.deps.model, this.deps.batchSize ?? 8)
         if (batch.length === 0) {
           this.refreshCounts()
