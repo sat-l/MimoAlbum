@@ -23,6 +23,10 @@ edited videos. There is **no backend in v0.x**: user media never leaves the mach
 - `npm run build && xvfb-run -a npx playwright test --trace off`: e2e on Linux (in this container).
 - `npm run dev`: run the app with hot reload.
 - Windows installer and Windows e2e run in GitHub Actions (`.github/workflows/ci.yml`).
+- Nightly scale test (`.github/workflows/nightly-scale.yml`, Windows): 50,000 items from cached Unsplash
+  Lite photos (never commit them); limits in `scripts/scale/thresholds.json`; a regression opens a
+  `source:telemetry` issue. Local dry run: `node scripts/scale/build-library.mjs <jpgDir> <out> 3000`,
+  then `SCALE_LIBRARY=<out> npx playwright test -c playwright.scale.config.ts`.
 
 ## Rules
 - Security: keep `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`. Validate every

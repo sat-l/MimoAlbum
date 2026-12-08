@@ -1,0 +1,6 @@
+{
+  "importMinutes": { "label": "Import all items (metadata + index)", "max": 30, "unit": "min" },
+  "peakMemoryMB": { "label": "Peak memory during import (all app processes)", "max": 2048, "unit": "MB" },
+  "firstRenderMs": { "label": "First screen after restart", "max": 1000, "unit": "ms" },
+  "searchMsMax": { "label": "Slowest search/filter (end to end)", "max": 200, "unit": "ms" }
+}

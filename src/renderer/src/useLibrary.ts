@@ -13,7 +13,7 @@ export function useLibrary(filter: LibraryFilter, query: LibraryQuery = {}) {
   const [tags, setTags] = useState<Tag[]>([])
   const [cameras, setCameras] = useState<Camera[]>([])
   /** How long the last timeline query took, end to end (for the speed test and diagnostics). */
-  const [queryMs, setQueryMs] = useState<number | null>(null)
+  const [queryMs, setQueryMs] = useState<{ ms: number; seq: number } | null>(null)
   const filterKey = JSON.stringify([filter, query])
   const seq = useRef(0)
 
@@ -24,7 +24,7 @@ export function useLibrary(filter: LibraryFilter, query: LibraryQuery = {}) {
     const [fo, s, t, a, tg, c] = await Promise.all([
       window.mimo.library.folders(),
       window.mimo.library.stats(),
-      window.mimo.library.timeline(f, q).then((r) => (setQueryMs(Math.round(performance.now() - t0)), r)),
+      window.mimo.library.timeline(f, q).then((r) => (setQueryMs({ ms: Math.round(performance.now() - t0), seq: mine }), r)),
       window.mimo.albums.list(),
       window.mimo.tags.list(),
       window.mimo.library.cameras()

@@ -1,0 +1,96 @@
+name: Nightly scale test
+
+# Imports 50,000 items built from real Unsplash Lite photos on Windows and checks import time,
+# memory, first screen and search speed against scripts/scale/thresholds.json (#9).
+# A scheduled run that regresses opens (or updates) a `source:telemetry` issue.
+on:
+  schedule:
+    - cron: '17 9 * * *' # daily, 09:17 UTC
+  workflow_dispatch:
+    inputs:
+      items:
+        description: Library size
+        default: '50000'
+  pull_request:
+    paths:
+      - .github/workflows/nightly-scale.yml
+      - scripts/scale/**
+      - tests/scale/**
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: nightly-scale-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SOURCE_IMAGES: 1000
+  ITEMS: ${{ github.event.inputs.items || '50000' }}
+
+jobs:
+  scale:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+      # Unsplash Lite images are cached between runs and never committed (license: no redistribution).
+      - name: Restore Unsplash Lite subset
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/unsplash
+          key: unsplash-lite-${{ env.SOURCE_IMAGES }}-v1
+      - name: Download Unsplash Lite subset (cache miss only)
+        run: node scripts/scale/fetch-unsplash.mjs "${{ runner.temp }}/unsplash" ${{ env.SOURCE_IMAGES }}
+
+      - name: Build ${{ env.ITEMS }}-item library (hard links)
+        run: node scripts/scale/build-library.mjs "${{ runner.temp }}/unsplash" "${{ runner.temp }}/library" ${{ env.ITEMS }}
+
+      - name: Measure
+        env:
+          SCALE_LIBRARY: ${{ runner.temp }}/library
+          SCALE_RESULTS: scale-results.json
+          SCALE_SOURCE_IMAGES: ${{ env.SOURCE_IMAGES }}
+        run: npx playwright test -c playwright.scale.config.ts
+
+      - name: Check thresholds
+        id: check
+        run: node scripts/scale/check.mjs scale-results.json scale-report.md
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scale-results
+          path: |
+            scale-results.json
+            scale-report.md
+          retention-days: 30
+
+      - name: Open or update a regression issue
+        if: failure() && github.event_name == 'schedule'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TITLE="Nightly scale test regression"
+          RUN="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          BODY="$( [ -f scale-report.md ] && cat scale-report.md || echo 'The scale test failed before producing results.')
+
+          Run: $RUN
+
+          _Opened by the nightly scale workflow. Triage and set \`status:ready\` to fix._"
+          EXISTING=$(gh issue list -R "${{ github.repository }}" --state open --label source:telemetry --search "in:title \"$TITLE\"" --json number --jq '.[0].number')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" -R "${{ github.repository }}" --body "$BODY"
+          else
+            gh issue create -R "${{ github.repository }}" --title "$TITLE" --body "$BODY" \
+              --label source:telemetry --label type:bug --label status:needs-triage --label area:platform
+          fi
