@@ -48,9 +48,19 @@ describe('PlaceIndex', () => {
 describe('bundled place table', () => {
   it('loads and names the countries of the test photos', async () => {
     const places = await placeIndex()
-    expect(places.size).toBeGreaterThan(0)
+    expect(places.size).toBeGreaterThan(40_000) // the full GeoNames table, not a placeholder
     expect(places.nearest(48.8584, 2.2945)?.country).toBe('France')
     expect(places.nearest(-22.9519, -43.2105)?.country).toBe('Brazil')
     expect(places.nearest(-33.8568, 151.2153)?.country).toBe('Australia')
+  })
+
+  it('names well-known spots after the right town', async () => {
+    const places = await placeIndex()
+    expect(places.nearest(48.8606, 2.3376)?.label).toBe('Paris, Île-de-France, France') // the Louvre
+    expect(places.nearest(37.8199, -122.4783)?.label).toMatch(/^(San Francisco|Sausalito), California, United States$/) // Golden Gate Bridge
+    expect(places.nearest(35.6586, 139.7454)?.country).toBe('Japan') // Tokyo Tower
+    expect(places.nearest(27.1751, 78.0421)?.label).toBe('Agra, Uttar Pradesh, India') // Taj Mahal
+    expect(places.nearest(-13.1631, -72.545)?.country).toBe('Peru') // Machu Picchu: remote, nearest town ~10 km
+    expect(places.nearest(0, -30)).toBeNull() // mid-Atlantic
   })
 })
