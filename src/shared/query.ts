@@ -14,6 +14,10 @@ export interface LibraryQuery {
   tagId?: number
   /** Exact camera label, as listed by `cameras()`. */
   camera?: string
+  /** Photos with this person in them. */
+  personId?: number
+  /** Set in main only, never from the UI: people named in the search text (see withPeople). */
+  personIds?: number[]
   /** Photos that look like this item (needs AI), best first. Other filters still apply; text is ignored. */
   similarTo?: number
 }
@@ -64,6 +68,7 @@ export function cleanQuery(input: unknown): LibraryQuery {
   if (q.favorites === true) out.favorites = true
   if (isId(q.albumId)) out.albumId = q.albumId
   if (isId(q.tagId)) out.tagId = q.tagId
+  if (isId(q.personId)) out.personId = q.personId
   if (typeof q.camera === 'string' && q.camera.trim()) out.camera = q.camera.slice(0, 200)
   if (isId(q.similarTo)) {
     out.similarTo = q.similarTo

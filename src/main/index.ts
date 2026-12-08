@@ -233,6 +233,20 @@ ipcMain.handle(IPC.aiClearData, (_e, withModel: unknown) => {
   return ai.status()
 })
 ipcMain.handle(IPC.peopleList, () => library.db.people())
+const personName = (v: unknown): string | null => (typeof v === 'string' ? v.slice(0, 200) : null)
+ipcMain.handle(IPC.peopleRename, (_e, id: unknown, name: unknown) =>
+  isId(id) && (name === null || typeof name === 'string') ? change(() => library.db.renamePerson(id, personName(name))) : null
+)
+ipcMain.handle(IPC.peopleMerge, (_e, into: unknown, from: unknown) => {
+  if (isId(into)) change(() => library.db.mergePeople(into, toIds(from)))
+})
+ipcMain.handle(IPC.peopleRemove, (_e, personId: unknown, ids: unknown) => {
+  if (isId(personId)) change(() => library.db.removeFromPerson(personId, toIds(ids)))
+})
+ipcMain.handle(IPC.peopleMove, (_e, personId: unknown, ids: unknown, name: unknown) => {
+  const n = personName(name)
+  return isId(personId) && n ? change(() => library.db.moveToPerson(personId, toIds(ids), n)) : null
+})
 ipcMain.on(IPC.aiActivity, () => {
   indexer?.activity()
   faceIndexer?.activity()
@@ -297,7 +311,8 @@ const change = <T>(fn: () => T): T => {
 
 ipcMain.handle(IPC.libraryTimeline, async (_e, filter: unknown, query: unknown) => {
   const f = toFilter(filter)
-  const q = cleanQuery(query)
+  // Named people in the text filter by person; the rest of the text is searched as usual.
+  const q = library.db.withPeople(cleanQuery(query))
   // Search by meaning when AI is ready; otherwise (or if it fails) the classic word search.
   let score: ((id: number) => number | undefined) | null = null
   if (q.similarTo !== undefined) {

@@ -10,6 +10,7 @@ import { FolderNotices } from './FolderNotices'
 import { isEmptyQuery, type LibraryQuery } from '@shared/query'
 import type { PromptRequest } from './Prompt'
 import type { View } from './App'
+import { faceUrl } from '@shared/ipc'
 import { EMPTY_SELECTION, clickTile, pruneSelection, type SelectionState } from './selection'
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
@@ -106,6 +107,28 @@ export function LibraryView({ lib, filter, query, onQuery, onPrompt, onNavigate 
       confirm: 'Rename',
       onSubmit: async (name) => ((await window.mimo.albums.rename(album.id, name)) ? null : 'That name is empty or already used by another album.')
     })
+  const [mergeMenu, setMergeMenu] = useState(false)
+  useEffect(() => setMergeMenu(false), [filter])
+  const namePerson = () =>
+    person &&
+    onPrompt({
+      title: person.name ? 'Rename person' : 'Name this person',
+      label: 'Name',
+      initial: person.name ?? '',
+      confirm: 'Save',
+      onSubmit: async (name) => {
+        // A name someone else already has means they're the same person: they're merged.
+        const id = await window.mimo.people.rename(person.id, name.trim() || null)
+        if (id === null) return 'This person is no longer here.'
+        if (id !== person.id) onNavigate({ type: 'person', id })
+        return null
+      }
+    })
+  const mergeWith = async (other: number) => {
+    if (!person) return
+    setMergeMenu(false)
+    await window.mimo.people.merge(person.id, [other])
+  }
   const deleteAlbum = async () => {
     if (!album) return
     // Albums only hold references: deleting one never deletes photos.
@@ -146,6 +169,26 @@ export function LibraryView({ lib, filter, query, onQuery, onPrompt, onNavigate 
         </span>
         <div className="header-actions">
           {filter.type === 'person' && <button onClick={() => onNavigate({ type: 'people' })} data-testid="back-to-people">← People</button>}
+          {person && (
+            <>
+              <button onClick={namePerson} data-testid="person-rename">{person.name ? 'Rename…' : 'Name…'}</button>
+              {lib.people.length > 1 && (
+                <div className="menu-wrap">
+                  <button onClick={() => setMergeMenu((m) => !m)} aria-expanded={mergeMenu} title="Same person as someone else? Put them together" data-testid="person-merge">Merge with ▾</button>
+                  {mergeMenu && (
+                    <div className="menu" role="menu" data-testid="person-merge-menu">
+                      {lib.people.filter((p) => p.id !== person.id).map((p) => (
+                        <button key={p.id} role="menuitem" className="person-menu-item" onClick={() => mergeWith(p.id)} data-testid={`person-merge-${p.id}`}>
+                          <img src={faceUrl(p.faceId)} alt="" />
+                          {p.name ?? 'Unnamed'} <span className="muted">({p.photos})</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
           {album && (
             <>
               <button onClick={renameAlbum} data-testid="album-rename">Rename</button>

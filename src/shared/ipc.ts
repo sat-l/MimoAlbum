@@ -40,6 +40,10 @@ export const IPC = {
   aiClearData: 'ai:clear-data',
   peopleList: 'people:list',
   peopleChanged: 'people:changed',
+  peopleRename: 'people:rename',
+  peopleMerge: 'people:merge',
+  peopleRemove: 'people:remove',
+  peopleMove: 'people:move',
   // Events from main to the UI
   libraryProgress: 'library:progress',
   libraryChanged: 'library:changed'
@@ -119,6 +123,14 @@ export interface MimoApi {
   people: {
     /** People worth showing, most photos first. */
     list(): Promise<Person[]>
+    /** Names a person (null: no name). A name someone else has merges the two. Resolves to the person's id after. */
+    rename(id: number, name: string | null): Promise<number | null>
+    /** Puts people together into `into`. */
+    merge(into: number, from: number[]): Promise<void>
+    /** "Not this person": takes their faces in these photos away from them. */
+    remove(personId: number, mediaIds: number[]): Promise<void>
+    /** Moves their faces in these photos to the person with this name (new if nobody has it). Resolves to that person's id. */
+    move(personId: number, mediaIds: number[], name: string): Promise<number | null>
     /** Fires when faces were grouped, or face data was deleted. Returns an unsubscribe function. */
     onChanged(cb: () => void): () => void
   }

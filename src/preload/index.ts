@@ -38,6 +38,10 @@ const api: MimoApi = {
   },
   people: {
     list: () => ipcRenderer.invoke(IPC.peopleList),
+    rename: (id, name) => ipcRenderer.invoke(IPC.peopleRename, id, name),
+    merge: (into, from) => ipcRenderer.invoke(IPC.peopleMerge, into, from),
+    remove: (personId, mediaIds) => ipcRenderer.invoke(IPC.peopleRemove, personId, mediaIds),
+    move: (personId, mediaIds, name) => ipcRenderer.invoke(IPC.peopleMove, personId, mediaIds, name),
     onChanged: (cb) => subscribe(IPC.peopleChanged, cb)
   },
   ai: {

@@ -57,7 +57,7 @@ export function SearchBar({ lib, filter, query, onQuery, onExitSimilar }: Props)
         ref={input}
         type="search"
         className="search-input"
-        placeholder="Search places, tags, albums, cameras…  (Ctrl+F)"
+        placeholder="Search people, places, tags, albums, cameras…  (Ctrl+F)"
         aria-label="Search"
         value={text}
         maxLength={200}
@@ -98,6 +98,14 @@ export function SearchBar({ lib, filter, query, onQuery, onExitSimilar }: Props)
         <select aria-label="Tag" value={query.tagId ?? ''} onChange={(e) => set({ tagId: num(e.target.value) })} data-testid="filter-tag">
           <option value="">Any tag</option>
           {lib.tags.map((t) => <option key={t.id} value={t.id}># {t.name}</option>)}
+        </select>
+      )}
+      {filter.type !== 'person' && lib.people.length > 0 && (
+        <select aria-label="Person" value={query.personId ?? ''} onChange={(e) => set({ personId: num(e.target.value) })} data-testid="filter-person">
+          <option value="">Anyone</option>
+          {[...lib.people].sort((a, b) => Number(!a.name) - Number(!b.name)).map((p) => (
+            <option key={p.id} value={p.id}>{p.name ?? `Unnamed (${p.photos} photos)`}</option>
+          ))}
         </select>
       )}
       {filter.type !== 'favorites' && (
