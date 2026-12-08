@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { LibraryDb } from '../../src/main/library/db'
 import { faceSquare } from '../../src/shared/faces'
-import { JOIN_THRESHOLD, MIN_FACES_SHOWN, groupFaces, packSum, unpackSum } from '../../src/shared/people'
+import { JOIN_THRESHOLD, MIN_FACES_SHOWN, findPeople, groupFaces, packSum, sameFace, unpackSum } from '../../src/shared/people'
+import { cleanQuery } from '../../src/shared/query'
 import type { MediaMetadata } from '../../src/shared/media'
 import { quantize } from '../../src/shared/vectors'
 
@@ -40,9 +41,48 @@ describe('grouping faces into people', () => {
     expect(JOIN_THRESHOLD).toBeGreaterThan(0.363) // stricter than SFace's face-to-face cut-off
   })
 
+  it("never puts a face back with someone the user said it isn't", () => {
+    const people = [{ id: 7, sum: around(0), count: 1 }]
+    expect(groupFaces(people, [{ id: 1, vec: around(2), not: 7 }]).created).toHaveLength(1)
+    expect(groupFaces(people, [{ id: 1, vec: around(2), not: 8 }]).joined).toEqual([[1, 7]])
+  })
+
   it('stores sums exactly', () => {
     const v = Float32Array.of(0.1, -2.5, 3e-8)
     expect(unpackSum(packSum(v))).toEqual(v)
+  })
+})
+
+describe('names in search text', () => {
+  const people = [{ id: 1, name: 'Mom' }, { id: 2, name: 'Dad' }, { id: 3, name: 'Anna' }, { id: 4, name: 'Anna Maria' }, { id: 5, name: 'Zoë' }, { id: 6, name: 'J.R.' }]
+  it('takes names out, leaving the rest to search: "Mom at the beach"', () => {
+    expect(findPeople('Mom at the beach', people)).toEqual({ ids: [1], rest: 'at the beach' })
+    expect(findPeople("MOM's birthday", people)).toEqual({ ids: [1], rest: 'birthday' })
+    expect(findPeople('zoe skiing', people)).toEqual({ ids: [5], rest: 'skiing' })
+    expect(findPeople('j.r. fishing', people)).toEqual({ ids: [6], rest: 'fishing' })
+  })
+  it('leaves nothing when only joining words are left', () => {
+    expect(findPeople('Mom and Dad', people)).toEqual({ ids: [1, 2], rest: '' })
+    expect(findPeople('photos of mom', people)).toEqual({ ids: [1], rest: '' })
+  })
+  it('matches whole names only, the longest first', () => {
+    expect(findPeople('momentum', people).ids).toEqual([])
+    expect(findPeople('anna maria at home', people)).toEqual({ ids: [4], rest: 'at home' })
+    expect(findPeople('beach', people)).toEqual({ ids: [], rest: 'beach' })
+  })
+  it('never takes the people list from the UI', () => {
+    expect(cleanQuery({ text: 'x', personId: 3, personIds: [1, 2] })).toEqual({ text: 'x', personId: 3 })
+    expect(cleanQuery({ personId: -1 })).toEqual({})
+  })
+})
+
+describe('the same face, found again', () => {
+  const before = [{ x: 0.1, y: 0.1, w: 0.2, h: 0.2, person: 1 }, { x: 0.5, y: 0.1, w: 0.2, h: 0.2, person: 2 }]
+  it('is the one whose box overlaps most, by at least half', () => {
+    expect(sameFace({ x: 0.12, y: 0.11, w: 0.2, h: 0.19 }, before)?.person).toBe(1)
+    expect(sameFace({ x: 0.52, y: 0.1, w: 0.2, h: 0.2 }, before)?.person).toBe(2)
+    expect(sameFace({ x: 0.22, y: 0.1, w: 0.2, h: 0.2 }, before)).toBeNull() // overlaps less than half
+    expect(sameFace({ x: 0.8, y: 0.8, w: 0.1, h: 0.1 }, before)).toBeNull()
   })
 })
 
@@ -115,6 +155,89 @@ describe('people in the library', () => {
     db.saveFaces(M, [{ src: p3, faces: [{ x: 0, y: 0, w: 0.2, h: 0.2, score: 0.9, vec: quantize(around(91)) }] }])
     expect(db.groupFaces()).toBe(1)
     expect(db.people().map((p) => p.photos)).toEqual([3, 2, 2])
+  })
+
+  /** The person with this photo (the photo with one face). */
+  const whoIn = (name: string) => db.people().find((p) => ids(p.id).includes(photo[name]))!.id
+  const lookAgain = (name: string, deg: number[]) =>
+    db.saveFaces(M, [{ src: db.thumbSource(photo[name])!, faces: deg.map((d, i) => ({ x: i * 0.5 + 0.01, y: 0.1, w: 0.2 + i * 0.01, h: 0.2, score: 0.9, vec: quantize(around(d)) })) }])
+
+  it('names a person, and the name stays when their photos are looked at again', () => {
+    db.groupFaces()
+    const mom = whoIn('p2')
+    expect(db.renamePerson(mom, '  Mom  ')).toBe(mom)
+    expect(db.person(mom)).toMatchObject({ name: 'Mom', photos: 3 })
+    lookAgain('p2', [3])
+    lookAgain('p4', [180, 4])
+    expect(db.groupFaces()).toBe(0) // the faces found again are already Mom's
+    expect(db.person(mom)).toMatchObject({ name: 'Mom', photos: 3 })
+    expect(db.renamePerson(mom, '')).toBe(mom)
+    expect(db.person(mom)?.name).toBeNull()
+    expect(db.renamePerson(9999, 'X')).toBeNull()
+  })
+
+  it('merges people, by hand or by giving them the same name', () => {
+    db.groupFaces()
+    const [a, b, c] = [whoIn('p2'), whoIn('p3'), whoIn('p5')]
+    db.renamePerson(b, 'Bea')
+    db.mergePeople(a, [b])
+    expect(db.person(b)).toBeNull()
+    expect(db.person(a)).toMatchObject({ name: 'Bea', photos: 4 }) // took the name it didn't have
+    expect(db.renamePerson(c, 'bea')).toBe(a) // same name: same person
+    expect(db.people()).toEqual([expect.objectContaining({ id: a, name: 'Bea', photos: 5 })])
+    lookAgain('p5', [178])
+    expect(db.groupFaces()).toBe(0)
+    expect(db.person(a)?.photos).toBe(5)
+  })
+
+  it('"Not this person" takes a face away for good, even when the photo is looked at again', () => {
+    db.groupFaces()
+    const a = whoIn('p2')
+    db.removeFromPerson(a, [photo.p4])
+    expect(ids(a)).toEqual([photo.p1, photo.p2].sort())
+    db.groupFaces()
+    expect(ids(a)).not.toContain(photo.p4)
+    lookAgain('p4', [180, 4])
+    db.groupFaces()
+    expect(ids(a)).not.toContain(photo.p4)
+  })
+
+  it('moves faces to someone else by name, splitting a person in two', () => {
+    db.groupFaces()
+    const a = whoIn('p2')
+    const kid = db.moveToPerson(a, [photo.p2], 'Kid')!
+    expect(kid).not.toBe(a)
+    expect(db.person(kid)).toMatchObject({ name: 'Kid', photos: 1 }) // named: shown with one photo
+    expect(ids(a)).toEqual([photo.p1, photo.p4].sort())
+    // To someone who has that name already.
+    expect(db.moveToPerson(a, [photo.p4], 'kid')).toBe(kid)
+    expect(ids(kid)).toEqual([photo.p2, photo.p4].sort())
+    // Photos without them: nothing moves, nobody new.
+    const count = db.people().length
+    expect(db.moveToPerson(a, [photo.p6], 'Nobody')).toBeNull()
+    expect(db.people()).toHaveLength(count)
+    // Kept when looked at again.
+    lookAgain('p2', [2])
+    db.groupFaces()
+    expect(ids(kid)).toEqual([photo.p2, photo.p4].sort())
+  })
+
+  it('finds named people in a search: "Mom", "Mom and Dad", "Mom at the beach"', () => {
+    db.groupFaces()
+    const [mom, dad] = [whoIn('p2'), whoIn('p5')]
+    db.renamePerson(mom, 'Mom')
+    db.renamePerson(dad, 'Dad')
+    const search = (text: string, score: ((id: number) => number | undefined) | null = null) =>
+      [...db.searchPacked({ type: 'all' }, db.withPeople({ text }), score).ids].sort()
+    expect(search('mom')).toEqual([photo.p1, photo.p2, photo.p4].sort())
+    expect(search('Mom and Dad')).toEqual([photo.p4])
+    expect(db.withPeople({ text: 'Mom at the beach' })).toEqual({ text: 'at the beach', personIds: [mom] })
+    // Only Mom's photos, ranked by "at the beach": p6 looks most like a beach but isn't Mom's.
+    const beach: Record<number, number> = { [photo.p2]: 0.31, [photo.p1]: 0.1, [photo.p4]: 0.1, [photo.p6]: 0.4 }
+    expect(search('Mom at the beach', (id) => beach[id])).toEqual([photo.p2])
+    // The person filter.
+    expect([...db.searchPacked({ type: 'all' }, { personId: dad }, null).ids].sort()).toEqual([photo.p4, photo.p5].sort())
+    expect(db.withPeople({ text: 'beach' })).toEqual({ text: 'beach' })
   })
 
   it('deletes people with the rest of the face data', () => {

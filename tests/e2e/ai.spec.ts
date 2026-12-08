@@ -386,3 +386,81 @@ test('groups faces into people; a person shows their photos; faces off empties P
   await win.getByTestId('people-settings').click()
   await expect(win.getByTestId('ai-faces')).toBeVisible()
 })
+
+test('names, merges, splits and fixes people, and finds them in search', async () => {
+  test.setTimeout(120_000)
+  const photos = join(root, 'photos')
+  cpSync(resolve('tests/fixtures/faces'), photos, { recursive: true })
+  app = await launchApp(join(root, 'profile'), { MIMO_TEST_GPU: '1', MIMO_TEST_AI_MANIFEST: manifest(), MIMO_TEST_FACE_MANIFEST: faceManifest() })
+  win = await app.firstWindow()
+  await stubFolderPicker(app, [photos])
+  await win.getByTestId('import-folder').click()
+  await expect(win.getByTestId('photo-grid')).toHaveAttribute('data-items', '6')
+  await win.getByTestId('nav-people').click()
+  const cards = win.getByTestId('person-card')
+  await expect(cards).toHaveCount(3, { timeout: 60_000 })
+  const grid = win.getByTestId('photo-grid')
+  const title = win.getByTestId('view-title')
+  const name = async (value: string) => {
+    await win.getByTestId('person-rename').click()
+    await win.getByTestId('prompt-input').fill(value)
+    await win.getByTestId('prompt-confirm').click()
+    await expect(win.getByTestId('prompt')).toHaveCount(0)
+  }
+
+  // Name A (3 photos) "Mom".
+  const a = await cards.nth(0).getAttribute('data-id')
+  await cards.nth(0).click()
+  await name('Mom')
+  await expect(title).toHaveText('Mom')
+  await win.getByTestId('back-to-people').click()
+  await expect(cards.nth(0)).toContainText('Mom')
+
+  // Merge B (2 photos) with Mom: B takes her name, and her photos (B and Mom share one photo).
+  await cards.nth(1).click()
+  await expect(grid).toHaveAttribute('data-items', '2')
+  await win.getByTestId('person-merge').click()
+  await win.getByTestId(`person-merge-${a}`).click()
+  await expect(title).toHaveText('Mom')
+  await expect(grid).toHaveAttribute('data-items', '4')
+  await win.getByTestId('back-to-people').click()
+  await expect(cards).toHaveCount(2)
+
+  // Split: move one photo to someone new.
+  await cards.filter({ hasText: 'Mom' }).click()
+  await win.getByTestId('grid-tile').nth(0).getByTestId('tile-check').click()
+  await win.getByTestId('sel-move-person').click()
+  await win.getByTestId('prompt-input').fill('Bob')
+  await win.getByTestId('prompt-confirm').click()
+  await expect(grid).toHaveAttribute('data-items', '3')
+  await win.getByTestId('back-to-people').click()
+  await expect(cards).toHaveCount(3)
+  // Giving Bob Mom's name puts them back together.
+  await cards.filter({ hasText: 'Bob' }).click()
+  await name('mom')
+  await expect(title).toHaveText('Mom')
+  await expect(grid).toHaveAttribute('data-items', '4')
+
+  // A wrong face: "Not Mom".
+  await win.getByTestId('grid-tile').nth(0).getByTestId('tile-check').click()
+  await win.getByTestId('sel-not-person').click()
+  await expect(grid).toHaveAttribute('data-items', '3')
+  await expect(win.getByTestId('selection-bar')).toHaveCount(0)
+
+  // Search: by name, and with the person filter.
+  await win.getByTestId('nav-library').click()
+  await win.getByTestId('search-input').fill('mom')
+  await expect(win.getByTestId('library-count')).toHaveAttribute('data-total', '3')
+  await win.getByTestId('filter-clear').click()
+  await expect(win.getByTestId('library-count')).toHaveAttribute('data-total', '6')
+  const c = win.getByTestId('filter-person').locator('option', { hasText: 'Unnamed' })
+  await win.getByTestId('filter-person').selectOption((await c.first().getAttribute('value'))!)
+  await expect(win.getByTestId('library-count')).toHaveAttribute('data-total', '2')
+
+  // Names stay after a restart.
+  await app.close()
+  app = await launchApp(join(root, 'profile'), { MIMO_TEST_GPU: '1', MIMO_TEST_AI_MANIFEST: manifest(), MIMO_TEST_FACE_MANIFEST: faceManifest() })
+  win = await app.firstWindow()
+  await win.getByTestId('nav-people').click()
+  await expect(win.getByTestId('person-card').filter({ hasText: 'Mom' })).toHaveAttribute('data-photos', '3')
+})

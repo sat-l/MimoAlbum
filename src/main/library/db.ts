@@ -5,13 +5,13 @@ import type { MediaMetadata } from '@shared/media'
 import type { Album, LibraryFilter, LibraryFolder, LibraryStats, MediaDetail, MediaSummary, PackedTimeline, Person, Tag, TimelineEntry } from '@shared/library'
 import { packTimeline, pickTimeline, unpackTimeline } from '@shared/library'
 import { rankResults, rankSimilar } from '@shared/semantic'
-import { MIN_FACES_SHOWN, groupFaces, packSum, unpackSum } from '@shared/people'
+import { MIN_FACES_SHOWN, findPeople, groupFaces, packSum, sameFace, unpackSum } from '@shared/people'
 import { dequantize } from '@shared/vectors'
 import { basename, dirname as parentDir } from 'node:path'
 import type { ThumbSource } from '../thumbs/thumbnailer'
 import { cameraLabel, foldText, likePattern, searchWords, type Camera, type LibraryQuery } from '@shared/query'
 
-const SCHEMA_VERSION = 6
+const SCHEMA_VERSION = 7
 
 /** Identifies the version of a file an embedding was made from (size and whole milliseconds). */
 const sourceKey = (size: number, mtimeMs: number) => `${size}|${Math.round(mtimeMs)}`
@@ -187,6 +187,10 @@ export class LibraryDb {
         CREATE INDEX faces_person ON faces(person_id);
       `)
     }
+    if (version < 7) {
+      // A person the user said a face isn't ("Not this person"): grouping never puts it back with them.
+      this.db.exec('ALTER TABLE faces ADD COLUMN not_person INTEGER')
+    }
     this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
   }
 
@@ -345,9 +349,11 @@ export class LibraryDb {
         args.push(albumId)
       }
     }
-    if (filter.type === 'person') {
-      where.push('id IN (SELECT media_id FROM faces WHERE person_id = ?)')
-      args.push(filter.id)
+    for (const personId of new Set([filter.type === 'person' ? filter.id : null, query.personId, ...(query.personIds ?? [])])) {
+      if (personId) {
+        where.push('id IN (SELECT media_id FROM faces WHERE person_id = ?)')
+        args.push(personId)
+      }
     }
     for (const tagId of [filter.type === 'tag' ? filter.id : null, query.tagId]) {
       if (tagId) {
@@ -580,16 +586,28 @@ export class LibraryDb {
       .map((r) => ({ id: r.id, path: r.path, kind: r.kind, size: r.size, mtimeMs: r.mtime_ms, orientation: r.orientation, durationSec: r.duration_sec }))
   }
 
-  /** Records what was found in each photo (an empty list: no faces, or unreadable), replacing earlier results. */
+  /**
+   * Records what was found in each photo (an empty list: no faces, or unreadable), replacing earlier results.
+   * A face found where one was before keeps who it is (and who it isn't), so names, merges and fixes
+   * stay when a photo is looked at again.
+   */
   saveFaces(model: string, rows: { src: ThumbSource; faces: StoredFace[] }[]) {
     const scan = this.stmt('INSERT OR REPLACE INTO face_scans (media_id, model, source) SELECT id, ?, ? FROM media WHERE id = ?')
+    const before = this.stmt('SELECT x, y, w, h, person_id, not_person FROM faces WHERE media_id = ?')
     const drop = this.stmt('DELETE FROM faces WHERE media_id = ?')
-    const put = this.stmt('INSERT INTO faces (media_id, x, y, w, h, score, vec) SELECT id, ?, ?, ?, ?, ?, ? FROM media WHERE id = ?')
+    const put = this.stmt(
+      `INSERT INTO faces (media_id, x, y, w, h, score, vec, person_id, not_person)
+       SELECT id, ?, ?, ?, ?, ?, ?, (SELECT id FROM people WHERE id = ?), ? FROM media WHERE id = ?`
+    )
     this.transaction(() => {
       for (const { src, faces } of rows) {
         scan.run(model, sourceKey(src.size, src.mtimeMs), src.id)
+        const old = before.all(src.id) as { x: number; y: number; w: number; h: number; person_id: number | null; not_person: number | null }[]
         drop.run(src.id)
-        for (const f of faces) put.run(f.x, f.y, f.w, f.h, f.score, f.vec, src.id)
+        for (const f of faces) {
+          const same = sameFace(f, old)
+          put.run(f.x, f.y, f.w, f.h, f.score, f.vec, same?.person_id ?? null, same?.not_person ?? null, src.id)
+        }
       }
     })
   }
@@ -623,9 +641,9 @@ export class LibraryDb {
    */
   groupFaces(limit = 2000): number {
     const faces = (this.stmt(
-      `SELECT f.id, f.vec FROM faces f JOIN media m ON m.id = f.media_id
+      `SELECT f.id, f.vec, f.not_person FROM faces f JOIN media m ON m.id = f.media_id
        WHERE f.person_id IS NULL ORDER BY m.sort_key DESC, m.id DESC, f.id LIMIT ?`
-    ).all(limit) as { id: number; vec: Uint8Array }[]).map((f) => ({ id: f.id, vec: dequantize(f.vec) }))
+    ).all(limit) as { id: number; vec: Uint8Array; not_person: number | null }[]).map((f) => ({ id: f.id, vec: dequantize(f.vec), not: f.not_person }))
     this.transaction(() => {
       this.db.exec(
         `DELETE FROM people WHERE name IS NULL AND NOT EXISTS (SELECT 1 FROM faces WHERE person_id = people.id)`
@@ -661,6 +679,109 @@ export class LibraryDb {
 
   person(id: number): Person | null {
     return this.people().find((p) => p.id === id) ?? null
+  }
+
+  /** Named people, for finding names in search text. */
+  private namedPeople(): { id: number; name: string }[] {
+    return this.stmt('SELECT id, name FROM people WHERE name IS NOT NULL').all() as { id: number; name: string }[]
+  }
+
+  /** The person with this name (any case or accents), if any. */
+  private personNamed(name: string): number | null {
+    const key = foldText(name.trim())
+    return this.namedPeople().find((p) => foldText(p.name) === key)?.id ?? null
+  }
+
+  /**
+   * Names a person (null or empty: no name). A name another person already has means they are the
+   * same person: they are merged. Returns the person's id afterwards, or null if there's no such person.
+   */
+  renamePerson(id: number, name: string | null): number | null {
+    if (!this.stmt('SELECT 1 FROM people WHERE id = ?').get(id)) return null
+    const clean = name?.replace(/\s+/g, ' ').trim().slice(0, 100) || null
+    const other = clean ? this.personNamed(clean) : null
+    if (other !== null && other !== id) {
+      this.mergePeople(other, [id])
+      return other
+    }
+    this.stmt('UPDATE people SET name = ? WHERE id = ?').run(clean, id)
+    return id
+  }
+
+  /** Puts people together: their faces go to `into`, which keeps its name (or takes theirs). */
+  mergePeople(into: number, from: number[]) {
+    const others = from.filter((id) => id !== into)
+    if (!others.length || !this.stmt('SELECT 1 FROM people WHERE id = ?').get(into)) return
+    this.transaction(() => {
+      for (const id of others) {
+        const p = this.stmt('SELECT name FROM people WHERE id = ?').get(id) as { name: string | null } | undefined
+        if (!p) continue
+        this.stmt('UPDATE faces SET person_id = ? WHERE person_id = ?').run(into, id)
+        this.stmt('UPDATE faces SET not_person = ? WHERE not_person = ?').run(into, id)
+        this.stmt('UPDATE people SET name = COALESCE(name, ?) WHERE id = ?').run(p.name, into)
+        this.stmt('DELETE FROM people WHERE id = ?').run(id)
+      }
+      // Faces once taken from one of them are theirs again if the user says they're all one person.
+      this.stmt('UPDATE faces SET not_person = NULL WHERE person_id = ? AND not_person = ?').run(into, into)
+      this.resum(into)
+    })
+  }
+
+  /** "Not this person": takes the person's faces in these photos away from them, for good. */
+  removeFromPerson(personId: number, mediaIds: number[]) {
+    this.transaction(() => {
+      const take = this.stmt('UPDATE faces SET person_id = NULL, not_person = ? WHERE person_id = ? AND media_id = ?')
+      for (const id of mediaIds) take.run(personId, personId, id)
+      this.resum(personId)
+    })
+  }
+
+  /**
+   * Moves the person's faces in these photos to the person with this name, or to a new person
+   * with it (splitting a person in two). Returns the person they went to, or null if nothing moved.
+   */
+  moveToPerson(personId: number, mediaIds: number[], name: string): number | null {
+    const clean = name.replace(/\s+/g, ' ').trim().slice(0, 100)
+    if (!clean || !this.stmt('SELECT 1 FROM people WHERE id = ?').get(personId)) return null
+    const existing = this.personNamed(clean)
+    if (existing === personId) return personId
+    let to: number | null = existing
+    this.transaction(() => {
+      const target = existing ?? Number(this.stmt('INSERT INTO people (name, sum, count) VALUES (?, ?, 0)').run(clean, new Uint8Array(0)).lastInsertRowid)
+      const move = this.stmt('UPDATE faces SET person_id = ?, not_person = ? WHERE person_id = ? AND media_id = ?')
+      let moved = 0
+      for (const id of mediaIds) moved += Number(move.run(target, personId, personId, id).changes)
+      if (!moved) {
+        if (existing === null) this.stmt('DELETE FROM people WHERE id = ?').run(target)
+        to = null
+        return
+      }
+      to = target
+      this.resum(personId)
+      this.resum(target)
+    })
+    return to
+  }
+
+  /** Works a person's average face out again from the faces they have now (kept as it was if none). */
+  private resum(personId: number) {
+    const vecs = this.stmt('SELECT vec FROM faces WHERE person_id = ?').all(personId) as { vec: Uint8Array }[]
+    if (!vecs.length) return
+    let sum: Float32Array | null = null
+    for (const { vec } of vecs) {
+      const v = dequantize(vec)
+      sum ??= new Float32Array(v.length)
+      for (let i = 0; i < v.length; i++) sum[i] += v[i]
+    }
+    this.stmt('UPDATE people SET sum = ?, count = ? WHERE id = ?').run(packSum(sum!), vecs.length, personId)
+  }
+
+  /** Takes named people out of the search text and filters by them instead: "Mom at the beach". */
+  withPeople(query: LibraryQuery): LibraryQuery {
+    if (!query.text) return query
+    const found = findPeople(query.text, this.namedPeople())
+    if (!found.ids.length) return query
+    return { ...query, text: found.rest || undefined, personIds: found.ids }
   }
 
   /** Where a face is, for its picture: the photo and the box (fractions of the photo). */
