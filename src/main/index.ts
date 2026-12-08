@@ -249,7 +249,9 @@ ipcMain.handle(IPC.libraryTimeline, async (_e, filter: unknown, query: unknown) 
   const q = cleanQuery(query)
   // Search by meaning when AI is ready; otherwise (or if it fails) the classic word search.
   let score: ((id: number) => number | undefined) | null = null
-  if (q.text && semantic && ai.ready) {
+  if (q.similarTo !== undefined) {
+    score = semantic?.similarTo(q.similarTo) ?? null
+  } else if (q.text && semantic && ai.ready) {
     score = await semantic.scorer(q.text).catch((err) => {
       log.warn('search by meaning failed', err)
       return null

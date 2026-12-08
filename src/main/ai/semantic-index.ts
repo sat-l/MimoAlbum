@@ -58,6 +58,21 @@ export class SemanticIndex {
     }
   }
 
+  /** A scoring function for photos that look like item `id`, or null if it isn't indexed yet. */
+  similarTo(id: number): ((other: number) => number | undefined) | null {
+    const vecs = this.load()
+    const src = vecs.get(id)
+    if (!src) return null
+    const a = src.q
+    return (other) => {
+      const v = vecs.get(other)
+      if (!v) return undefined
+      let s = 0
+      for (let i = 0; i < a.length; i++) s += a[i] * v.q[i]
+      return s * src.scale * v.scale
+    }
+  }
+
   private load(): Map<number, Stored> {
     if (!this.vecs) {
       this.vecs = new Map()

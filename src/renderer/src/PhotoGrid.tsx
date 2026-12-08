@@ -10,7 +10,20 @@ import { GAP, buildLayout, formatDuration, monthLabel, rowAt, visibleRows } from
  */
 type TileClick = (index: number, mods: { ctrl: boolean; shift: boolean; checkbox?: boolean }) => void
 
-export function PhotoGrid({ items, selected, onTile, ranked = false }: { items: TimelineEntry[]; selected: Set<number>; onTile: TileClick; ranked?: boolean }) {
+type TileMenu = (id: number, x: number, y: number) => void
+
+interface GridProps {
+  items: TimelineEntry[]
+  selected: Set<number>
+  onTile: TileClick
+  ranked?: boolean
+  /** Right-click on a tile. */
+  onTileMenu?: TileMenu
+  /** Scroll so this item is in view, once it's in the list (going back to where the user was). */
+  scrollToId?: number | null
+}
+
+export function PhotoGrid({ items, selected, onTile, ranked = false, onTileMenu, scrollToId = null }: GridProps) {
   const scroller = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [scrollTop, setScrollTop] = useState(0)
@@ -28,6 +41,13 @@ export function PhotoGrid({ items, selected, onTile, ranked = false }: { items: 
   const layout = useMemo(() => buildLayout(items, Math.max(0, size.width)), [items, size.width])
   const rows = visibleRows(layout, scrollTop, size.height || 800)
   const current = layout.rows[rowAt(layout.rows, scrollTop)]
+
+  useLayoutEffect(() => {
+    if (scrollToId === null || !size.width) return
+    const i = items.findIndex((it) => it[0] === scrollToId)
+    const row = i < 0 ? undefined : layout.rows.find((r) => r.type === 'items' && r.start <= i && i < r.end)
+    if (row && scroller.current) scroller.current.scrollTop = Math.max(0, row.top - (size.height - layout.tile) / 2)
+  }, [scrollToId, layout])
 
   // Record how long the first screen took (checked by the performance test).
   useEffect(() => {
@@ -64,7 +84,7 @@ export function PhotoGrid({ items, selected, onTile, ranked = false }: { items: 
             ) : (
               <div key={`r${row.start}`} className="grid-row" style={{ top: row.top, height: layout.tile, gap: GAP }}>
                 {items.slice(row.start, row.end).map((it, i) => (
-                  <Tile key={it[0]} item={it} size={layout.tile} index={row.start + i} selected={selected.has(it[0])} onTile={onTile} />
+                  <Tile key={it[0]} item={it} size={layout.tile} index={row.start + i} selected={selected.has(it[0])} onTile={onTile} onMenu={onTileMenu} />
                 ))}
               </div>
             )
@@ -81,9 +101,10 @@ interface TileProps {
   index: number
   selected: boolean
   onTile: TileClick
+  onMenu?: TileMenu
 }
 
-const Tile = memo(function Tile({ item, size, index, selected, onTile }: TileProps) {
+const Tile = memo(function Tile({ item, size, index, selected, onTile, onMenu }: TileProps) {
   const [id, kind, , duration, favorite] = item
   const [failed, setFailed] = useState(false)
   return (
@@ -91,6 +112,11 @@ const Tile = memo(function Tile({ item, size, index, selected, onTile }: TilePro
       className={`tile ${failed ? 'tile-failed' : ''} ${selected ? 'selected' : ''}`}
       style={{ width: size, height: size }}
       onClick={(e) => onTile(index, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })}
+      onContextMenu={(e) => {
+        if (!onMenu) return
+        e.preventDefault()
+        onMenu(id, e.clientX, e.clientY)
+      }}
       aria-pressed={selected}
       aria-label={kind === 'v' ? 'Open video' : 'Open photo'}
       data-testid="grid-tile"

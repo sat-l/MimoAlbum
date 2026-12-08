@@ -10,10 +10,12 @@ interface Props {
   index: number
   onIndex: (i: number) => void
   onClose: () => void
+  /** Shows photos that look like this one (only when AI is on). */
+  onFindSimilar?: (id: number) => void
 }
 
 /** Full-window viewer: arrows/swipe to move, Esc to close, wheel/double-click to zoom, drag to pan. */
-export function Viewer({ items, index, onIndex, onClose }: Props) {
+export function Viewer({ items, index, onIndex, onClose, onFindSimilar }: Props) {
   useEffect(userActive, [index])
   const item = items[index]
   const [id, kind] = item ?? [0, 'p']
@@ -135,6 +137,9 @@ export function Viewer({ items, index, onIndex, onClose }: Props) {
         >
           {detail?.favorite ? '♥' : '♡'}
         </button>
+        {onFindSimilar && (
+          <button onClick={() => onFindSimilar(id)} title="Find photos that look like this one" data-testid="viewer-find-similar">Find similar</button>
+        )}
         <button onClick={() => setShowInfo((v) => !v)} aria-pressed={showInfo} title="Info (I)" data-testid="viewer-info-toggle">ⓘ</button>
         <button onClick={onClose} title="Close (Esc)" aria-label="Close" data-testid="viewer-close">✕</button>
       </div>
