@@ -6,6 +6,9 @@ directories:
 files:
   - out/**
   - package.json
+  # The AI runtime ships binaries for every platform; keep only Windows x64.
+  - "!node_modules/onnxruntime-node/bin/napi-v*/{linux,darwin}/**"
+  - "!node_modules/onnxruntime-node/bin/napi-v*/win32/arm64/**"
 asarUnpack:
   # ffprobe must live outside app.asar to be executable.
   - node_modules/@ffprobe-installer/**
@@ -15,6 +18,9 @@ asarUnpack:
   - node_modules/@img/**
   # HEIC decoding runs in a worker thread, which loads from outside app.asar.
   - out/main/heic-worker.js
+  # The AI process and its runtime (native, with DirectML for the graphics card).
+  - out/main/ai-worker.js
+  - node_modules/onnxruntime-node/**
   - out/main/chunks/**
   - node_modules/heic-decode/**
   - node_modules/libheif-js/**

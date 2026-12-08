@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell, utilityProcess } from 'electron'
 import { join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import log from 'electron-log/main'
@@ -17,6 +17,7 @@ import { cleanName, folderProblem, type AddFoldersResult, type LibraryFilter } f
 import { cleanQuery } from '@shared/query'
 import { placeIndex } from './library/places'
 import { AiController } from './ai/controller'
+import { AiEngine } from './ai/engine'
 import { ModelStore } from './ai/models'
 import { activeManifest } from './ai/manifest'
 
@@ -45,7 +46,12 @@ placeIndex()
   .catch((e) => log.error('place names unavailable', e))
 
 // AI: on by default only with a graphics card; the model downloads the first time AI is on.
-const ai = new AiController(settings, new ModelStore(join(app.getPath('userData'), 'models'), activeManifest()))
+const aiWorker = join(__dirname, 'ai-worker.js').replace(`app.asar${sep}`, `app.asar.unpacked${sep}`)
+const ai = new AiController(
+  settings,
+  new ModelStore(join(app.getPath('userData'), 'models'), activeManifest(), { fetch: (url, init) => net.fetch(String(url), init) }),
+  new AiEngine(() => utilityProcess.fork(aiWorker, [], { serviceName: 'MimoAlbum AI' }))
+)
 ai.on('status', (s) => broadcast(IPC.aiStatusChanged, s))
 
 // The HEIC worker file sits next to this one; packaged apps keep it outside app.asar.

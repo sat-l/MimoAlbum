@@ -37,6 +37,8 @@ export interface AiStatus {
   total: number
   /** Plain-language reason, when state is 'error'. */
   error?: string
+  /** Where the model runs once it's loaded: the graphics card or the processor. */
+  engine: 'gpu' | 'cpu' | 'starting' | null
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)

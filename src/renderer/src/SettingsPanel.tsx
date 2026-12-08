@@ -66,6 +66,8 @@ export function SettingsPanel({ lib }: { lib: LibraryState }) {
       <h2>About</h2>
       <p className="muted" data-testid="credits">
         Place names come from GeoNames (geonames.org), licensed CC BY 4.0, and are looked up on this computer.
+        <br />
+        Photo search uses CLIP ViT-B/32 by OpenAI (MIT licence), converted to ONNX by Xenova, and runs on this computer.
       </p>
     </section>
   )

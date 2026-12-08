@@ -9,7 +9,10 @@ function modelText(s: AiStatus): string {
     case 'unavailable': return 'AI search arrives in a coming update.'
     case 'missing': return 'The AI model will download soon.'
     case 'downloading': return `Downloading the AI model: ${mb(s.received)} of ${mb(s.total)}. Only the model is downloaded; nothing is sent.`
-    case 'ready': return 'The AI model is ready.'
+    case 'ready':
+      if (s.engine === 'gpu') return 'AI is ready, running on your graphics card.'
+      if (s.engine === 'cpu') return 'AI is ready, running on the processor.'
+      return 'Starting the AI…'
     case 'error': return s.error ?? "The AI model couldn't be downloaded."
   }
 }
@@ -43,7 +46,7 @@ export function AiSettings() {
       </label>
       <p className="muted" data-testid="ai-reason">{aiReason(status)}</p>
       {text && (
-        <p className="muted" data-testid="ai-model-status" data-state={status.state}>
+        <p className="muted" data-testid="ai-model-status" data-state={status.state} data-engine={status.engine ?? ''}>
           {text}
           {status.state === 'error' && (
             <>
