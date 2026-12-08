@@ -19,6 +19,7 @@ export interface IndexerDeps {
   /** Wait this long after the user scrolls or views something before indexing again. */
   idleMs?: number
   batchSize?: number
+  log?: { info(...a: unknown[]): void; warn(...a: unknown[]): void }
 }
 
 const VIDEO_FRAMES = 3
@@ -48,6 +49,7 @@ export class Indexer extends EventEmitter {
   }
 
   start() {
+    this.deps.log?.info('indexing started')
     this.stopped = false
     this.refreshCounts()
     void this.loop()
@@ -119,7 +121,16 @@ export class Indexer extends EventEmitter {
           await this.sleep(60_000) // nothing to do until something changes
           continue
         }
-        await this.process(batch)
+        const t0 = Date.now()
+        try {
+          await this.process(batch)
+        } catch (e) {
+          // Never let one bad batch end indexing for good: note it and carry on after a pause.
+          this.deps.log?.warn('indexing batch failed', e)
+          await this.sleep(5_000)
+          continue
+        }
+        this.deps.log?.info(`indexed ${batch.length} items in ${Date.now() - t0} ms`)
         if (!this.deps.ready()) {
           await this.sleep(60_000) // the AI is restarting: wait to be woken
           continue

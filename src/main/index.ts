@@ -102,7 +102,8 @@ const indexer = manifest
     thumbnail: (src) => thumbnailer.get(src),
     videoFrames: (src, n) => thumbnailer.videoFrames(src, n),
     embed: (inputs) => ai.embedImages(inputs),
-    ready: () => ai.ready
+    ready: () => ai.ready,
+    log
   })
   : null
 if (indexer) {

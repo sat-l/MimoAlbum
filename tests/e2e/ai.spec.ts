@@ -30,7 +30,19 @@ test.beforeEach(async () => {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
 })
 
-test.afterEach(async () => {
+// eslint-disable-next-line no-empty-pattern -- Playwright needs the fixtures pattern to pass testInfo
+test.afterEach(async ({}, info) => {
+  if (info.status !== info.expectedStatus && app) {
+    // Show the app's own log, to see what the main process and the AI were doing.
+    const logs = await app.evaluate(({ app: a }) => a.getPath('logs'))
+    for (const f of ['main.log']) {
+      try {
+        console.log(`---- ${f}\n${readFileSync(join(logs, f), 'utf8').split('\n').slice(-80).join('\n')}`)
+      } catch (e) {
+        console.log(`no ${f} in ${logs}: ${e}`)
+      }
+    }
+  }
   await app?.close()
   app = undefined
   await new Promise((r) => server.close(r))
