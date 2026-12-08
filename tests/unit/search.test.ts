@@ -155,6 +155,7 @@ describe('speed', () => {
     ]
     for (const q of queries) {
       big.timeline({ type: 'all' }, q) // warm up
+      big.setFavorite([all[1]], queries.indexOf(q) % 2 === 0) // a change, so the timeline isn't reused
       const t0 = performance.now()
       const n = big.timeline({ type: 'all' }, q).length
       const ms = performance.now() - t0
@@ -169,6 +170,7 @@ describe('speed', () => {
     for (const q of broad) {
       const trip = () => unpackTimeline(deserialize(serialize(big.timelinePacked({ type: 'all' }, q))) as PackedTimeline)
       trip() // warm up
+      big.setFavorite([all[0]], broad.indexOf(q) % 2 === 0) // a change, so the timeline isn't reused
       const t0 = performance.now()
       const n = trip().length
       const ms = performance.now() - t0
@@ -178,4 +180,24 @@ describe('speed', () => {
     }
     big.close()
   }, 120_000)
+})
+
+describe('timeline reuse', () => {
+  it('reuses an unchanged timeline, and never a stale one', () => {
+    const db = new LibraryDb(':memory:')
+    const f = db.addFolder('/p')
+    db.upsertMedia(f.id, '/p/a.jpg', 1, 1, meta('2020-01-01T00:00:00.000'))
+    const first = db.timelinePacked()
+    expect(db.timelinePacked()).toBe(first) // same object: nothing changed
+    db.upsertMedia(f.id, '/p/b.jpg', 1, 1, meta('2021-01-01T00:00:00.000'))
+    expect(db.timelinePacked().ids).toHaveLength(2)
+    const [id] = db.timelinePacked().ids
+    db.setFavorite([id], true)
+    expect(db.timeline()[0][4]).toBe(1)
+    db.addTag([id], 'trip')
+    expect(db.timeline({ type: 'all' }, { text: 'trip' })).toHaveLength(1)
+    db.removeFolder(f.id)
+    expect(db.timeline()).toHaveLength(0)
+    db.close()
+  })
 })

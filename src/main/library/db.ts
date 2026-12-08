@@ -68,6 +68,8 @@ export function captureSortKey(capturedAt: string, hasTimeZone: boolean): number
 export class LibraryDb {
   readonly db: DatabaseSync
   private stmts: Record<string, StatementSync> = {}
+  /** Recent timelines (about 17 bytes per item), see timelinePacked. */
+  private timelineCache = new Map<string, { changes: number; packed: PackedTimeline }>()
 
   constructor(file: string) {
     if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true })
@@ -304,9 +306,22 @@ export class LibraryDb {
     const sql = `SELECT id, kind = 'video', substr(captured_at, 1, 7), duration_sec, favorite FROM media
       ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY sort_key DESC, id DESC`
     // Search SQL varies with the words, so don't cache those statements.
+    // Clearing a search or going back to a view asks for the same list again: reuse it while the
+    // library is unchanged. total_changes() goes up with every insert, update and delete.
+    const changes = (this.stmt('SELECT total_changes() AS n').get() as { n: number }).n
+    const key = JSON.stringify([sql, args])
+    const hit = this.timelineCache.get(key)
+    if (hit && hit.changes === changes) {
+      this.timelineCache.delete(key)
+      this.timelineCache.set(key, hit) // most recently used last
+      return hit.packed
+    }
     const st = words.length ? this.db.prepare(sql) : this.stmt(sql)
     st.setReturnArrays(true) // plain arrays: no object per row
-    return packTimeline(st.all(...args) as unknown as unknown[][])
+    const packed = packTimeline(st.all(...args) as unknown as unknown[][])
+    this.timelineCache.set(key, { changes, packed })
+    if (this.timelineCache.size > 4) this.timelineCache.delete(this.timelineCache.keys().next().value!)
+    return packed
   }
 
   /** Cameras in the library, most used first. */
