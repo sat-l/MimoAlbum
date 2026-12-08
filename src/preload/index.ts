@@ -40,6 +40,8 @@ const api: MimoApi = {
     status: () => ipcRenderer.invoke(IPC.aiStatus),
     setEnabled: (on) => ipcRenderer.invoke(IPC.aiSetEnabled, on),
     retry: () => ipcRenderer.invoke(IPC.aiRetry),
+    setIndexPaused: (paused) => ipcRenderer.invoke(IPC.aiSetIndexPaused, paused),
+    activity: () => ipcRenderer.send(IPC.aiActivity),
     onStatus: (cb) => subscribe(IPC.aiStatusChanged, cb)
   },
   tags: {

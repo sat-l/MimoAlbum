@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { userActive } from './ai-activity'
 import { mediaUrl } from '@shared/ipc'
 import type { MediaDetail, TimelineEntry } from '@shared/library'
 import { formatDuration } from './grid-layout'
@@ -13,6 +14,7 @@ interface Props {
 
 /** Full-window viewer: arrows/swipe to move, Esc to close, wheel/double-click to zoom, drag to pan. */
 export function Viewer({ items, index, onIndex, onClose }: Props) {
+  useEffect(userActive, [index])
   const item = items[index]
   const [id, kind] = item ?? [0, 'p']
   const [detail, setDetail] = useState<MediaDetail | null>(null)

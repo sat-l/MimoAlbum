@@ -1,4 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { userActive } from './ai-activity'
 import { thumbUrl } from '@shared/ipc'
 import type { TimelineEntry } from '@shared/library'
 import { GAP, buildLayout, formatDuration, monthLabel, rowAt, visibleRows } from './grid-layout'
@@ -48,7 +49,10 @@ export function PhotoGrid({ items, selected, onTile }: { items: TimelineEntry[];
         ref={scroller}
         data-testid="photo-grid"
         data-items={items.length}
-        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        onScroll={(e) => {
+          setScrollTop(e.currentTarget.scrollTop)
+          userActive()
+        }}
       >
         <div className="grid-canvas" style={{ height: layout.height }}>
           {rows.map((row) =>

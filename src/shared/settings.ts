@@ -15,13 +15,15 @@ export interface Settings {
     enabled: boolean | null
     /** Whether a usable graphics card was found when the default was decided. */
     gpuFound: boolean | null
+    /** The user paused indexing (stays paused after a restart). */
+    indexPaused: boolean
   }
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   telemetry: { usage: false, crashReports: false },
   updates: { channel: 'stable' },
-  ai: { enabled: null, gpuFound: null }
+  ai: { enabled: null, gpuFound: null, indexPaused: false }
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -47,7 +49,8 @@ export function normalizeSettings(raw: unknown, base: Settings = DEFAULT_SETTING
     },
     ai: {
       enabled: boolOrNull(a.enabled, base.ai.enabled),
-      gpuFound: boolOrNull(a.gpuFound, base.ai.gpuFound)
+      gpuFound: boolOrNull(a.gpuFound, base.ai.gpuFound),
+      indexPaused: typeof a.indexPaused === 'boolean' ? a.indexPaused : base.ai.indexPaused
     }
   }
 }

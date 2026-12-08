@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import type { EngineKind, EngineReply } from './engine-core'
+import { imageTensor } from './preprocess'
 
 /** The two ends of a message channel to the AI process: Electron's UtilityProcess fits it. */
 export interface EngineProcess {
@@ -18,6 +19,8 @@ export class AiEngine extends EventEmitter {
   private nextId = 1
   private waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
   kind: EngineKind | null = null
+  /** Exit code of the last unexpected stop, for the log. */
+  lastExitCode: number | null = null
 
   constructor(private readonly spawn: () => EngineProcess) {
     super()
@@ -39,8 +42,9 @@ export class AiEngine extends EventEmitter {
       if (m.ok) p.resolve(m.result)
       else p.reject(new Error(m.error))
     })
-    proc.on('exit', () => {
+    proc.on('exit', (code) => {
       if (this.proc !== proc) return // stopped on purpose
+      this.lastExitCode = code
       this.proc = null
       this.kind = null
       this.failAll(new Error('the AI process stopped'))
@@ -58,8 +62,14 @@ export class AiEngine extends EventEmitter {
     proc?.kill()
   }
 
-  embedImages(paths: string[]): Promise<Float32Array[]> {
-    return this.call({ op: 'images', inputs: paths }) as Promise<Float32Array[]>
+  /**
+   * Image file paths or image bytes; one embedding (length 1) per input. Images are prepared
+   * here, in the calling process, so the AI process never loads sharp (see preprocess.ts).
+   */
+  async embedImages(inputs: (string | Uint8Array)[]): Promise<Float32Array[]> {
+    if (!this.proc) throw new Error('the AI is not running')
+    const tensors = await Promise.all(inputs.map((i) => imageTensor(typeof i === 'string' ? i : Buffer.from(i.buffer, i.byteOffset, i.byteLength))))
+    return (await this.call({ op: 'images', tensors })) as Float32Array[]
   }
 
   embedText(text: string): Promise<Float32Array> {

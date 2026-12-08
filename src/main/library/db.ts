@@ -8,7 +8,11 @@ import { basename, dirname as parentDir } from 'node:path'
 import type { ThumbSource } from '../thumbs/thumbnailer'
 import { cameraLabel, foldText, likePattern, searchWords, type Camera, type LibraryQuery } from '@shared/query'
 
-const SCHEMA_VERSION = 3
+const SCHEMA_VERSION = 4
+
+/** Identifies the version of a file an embedding was made from (size and whole milliseconds). */
+const sourceKey = (size: number, mtimeMs: number) => `${size}|${Math.round(mtimeMs)}`
+const SOURCE_SQL = "(m.size || '|' || CAST(ROUND(m.mtime_ms) AS INTEGER))"
 
 /** GPS -> place label ("Paris, Île-de-France, France"), or null when nowhere near a known place. */
 export type Geocoder = (lat: number, lon: number) => string | null
@@ -124,6 +128,18 @@ export class LibraryDb {
       }[]
       const upd = this.db.prepare('UPDATE media SET camera = ? WHERE id = ?')
       this.transaction(() => rows.forEach((r) => upd.run(cameraLabel(r.make, r.model), r.id)))
+    }
+    if (version < 4) {
+      // AI index (#25): one embedding per item. model = which model made it; source = the file's
+      // size and time when it was read, so a changed file is indexed again. vec NULL = unreadable.
+      this.db.exec(`
+        CREATE TABLE embeddings (
+          media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+          model TEXT NOT NULL,
+          source TEXT NOT NULL,
+          vec BLOB
+        );
+      `)
     }
     this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
   }
@@ -438,6 +454,44 @@ export class LibraryDb {
       make: r.make, model: r.model, gps: r.lat !== null && r.lon !== null ? { lat: r.lat, lon: r.lon, alt: r.alt } : null,
       durationSec: r.duration_sec, size: r.size, place: r.place || null
     }
+  }
+
+  // ---- AI index ------------------------------------------------------------------------------
+
+  /** Items with no up-to-date embedding from this model, newest first. */
+  embeddingQueue(model: string, limit: number): ThumbSource[] {
+    return (this.stmt(
+      `SELECT m.id, m.path, m.kind, m.size, m.mtime_ms, m.orientation, m.duration_sec FROM media m
+       LEFT JOIN embeddings e ON e.media_id = m.id
+       WHERE e.media_id IS NULL OR e.model != ? OR e.source != ${SOURCE_SQL}
+       ORDER BY m.sort_key DESC, m.id DESC LIMIT ?`
+    ).all(model, limit) as { id: number; path: string; kind: 'photo' | 'video'; size: number; mtime_ms: number; orientation: number; duration_sec: number | null }[])
+      .map((r) => ({ id: r.id, path: r.path, kind: r.kind, size: r.size, mtimeMs: r.mtime_ms, orientation: r.orientation, durationSec: r.duration_sec }))
+  }
+
+  /** Stores embeddings (quantized, see shared/vectors.ts); null marks an item that couldn't be read. */
+  saveEmbeddings(model: string, rows: { src: ThumbSource; vec: Uint8Array | null }[]) {
+    const put = this.stmt('INSERT OR REPLACE INTO embeddings (media_id, model, source, vec) SELECT id, ?, ?, ? FROM media WHERE id = ?')
+    this.transaction(() => rows.forEach(({ src, vec }) => put.run(model, sourceKey(src.size, src.mtimeMs), vec, src.id)))
+  }
+
+  /** How many items have an up-to-date embedding from this model, out of all items. */
+  embeddingCounts(model: string): { done: number; total: number } {
+    const r = this.stmt(
+      `SELECT COUNT(*) AS total, COUNT(e.media_id) AS done FROM media m
+       LEFT JOIN embeddings e ON e.media_id = m.id AND e.model = ? AND e.source = ${SOURCE_SQL}`
+    ).get(model) as { total: number; done: number }
+    return { done: r.done, total: r.total }
+  }
+
+  /** Every readable embedding from this model (for search). */
+  embeddings(model: string): { id: number; vec: Uint8Array }[] {
+    return (this.stmt('SELECT media_id AS id, vec FROM embeddings WHERE model = ? AND vec IS NOT NULL').all(model) as { id: number; vec: Uint8Array }[])
+  }
+
+  /** Deletes the AI index (Settings → Clear AI data). */
+  clearEmbeddings() {
+    this.db.exec('DELETE FROM embeddings')
   }
 
   thumbSource(id: number): ThumbSource | null {

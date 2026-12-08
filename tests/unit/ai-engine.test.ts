@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
-import { IMAGE_SIZE, imageTensor } from '../../src/main/ai/clip'
+import { IMAGE_SIZE } from '../../src/main/ai/clip'
+import { imageTensor } from '../../src/main/ai/preprocess'
 import { AiEngine, type EngineProcess } from '../../src/main/ai/engine'
 import { EngineCore, type EngineReply } from '../../src/main/ai/engine-core'
 import { ClipTokenizer, CONTEXT_LENGTH } from '../../src/shared/clip-tokenizer'
@@ -89,14 +90,23 @@ describe('AI engine (tiny test model)', () => {
     expect(await core.handle({ id: 3, op: 'load', dir: TINY, gpu: false })).toMatchObject({ ok: true, result: 'cpu' })
     const bad = [
       { id: 4, op: 'text', text: 'x'.repeat(5000) },
-      { id: 5, op: 'images', inputs: 'not-a-list' },
-      { id: 6, op: 'images', inputs: Array(100).fill('a.jpg') },
-      { id: 7, op: 'images', inputs: [42] },
+      { id: 5, op: 'images', tensors: 'not-a-list' },
+      { id: 6, op: 'images', tensors: Array(100).fill(new Float32Array(3 * 224 * 224)) },
+      { id: 7, op: 'images', tensors: [new Float32Array(10)] },
+      { id: 10, op: 'images', tensors: [new Float32Array(3 * 224 * 224).fill(NaN)] },
+      { id: 11, op: 'images', tensors: ['/etc/passwd'] },
       { id: 8, op: 'delete-everything' },
       'junk'
     ]
     for (const req of bad) expect(await core.handle(req)).toMatchObject({ ok: false, error: 'bad request' })
-    expect(await core.handle({ id: 9, op: 'images', inputs: [join(MEDIA, 'corrupt.jpg')] })).toMatchObject({ ok: false })
+    expect(await core.handle({ id: 9, op: 'images', tensors: [new Float32Array(3 * 224 * 224)] })).toMatchObject({ ok: true })
+  })
+
+  it('fails a batch with a corrupt image without stopping', async () => {
+    const engine = new AiEngine(inProcess)
+    await engine.start(TINY, false)
+    await expect(engine.embedImages([join(MEDIA, 'corrupt.jpg')])).rejects.toThrow()
+    expect(await engine.embedImages([join(MEDIA, 'photo-full.jpg')])).toHaveLength(1)
   })
 
   it('fails pending calls when the process stops, and refuses calls when not running', async () => {

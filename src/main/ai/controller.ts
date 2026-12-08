@@ -3,6 +3,7 @@ import log from 'electron-log/main'
 import { hasUsableGpu, type AiStatus } from '@shared/ai'
 import type { SettingsStore } from '../settings-store'
 import type { AiEngine } from './engine'
+import type { Indexer } from './indexer'
 import type { ModelStore } from './models'
 
 /** Restarts allowed after the AI process stops by itself, before giving up until the next launch. */
@@ -18,6 +19,7 @@ export class AiController extends EventEmitter {
   private engineState: AiStatus['engine'] = null
   private engineError: string | null = null
   private restarts = 0
+  private indexer: Indexer | null = null
 
   constructor(
     private readonly settings: SettingsStore,
@@ -31,7 +33,8 @@ export class AiController extends EventEmitter {
     })
     engine.on('exit', () => {
       this.engineState = null
-      log.warn('AI process stopped')
+      this.indexer?.stop()
+      log.warn(`AI process stopped (exit code ${this.engine.lastExitCode})`)
       if (this.restarts++ < MAX_RESTARTS) void this.startEngine()
       else this.fail('The AI stopped unexpectedly. It will try again the next time MimoAlbum starts.')
     })
@@ -40,9 +43,22 @@ export class AiController extends EventEmitter {
   status(): AiStatus {
     const { enabled, gpuFound } = this.settings.get().ai
     const model = this.models.status()
-    if (!enabled) return { ...model, enabled: false, gpuFound, state: 'off', engine: null, error: undefined }
-    if (this.engineError && model.state === 'ready') return { ...model, enabled: true, gpuFound, state: 'error', error: this.engineError, engine: null }
-    return { ...model, enabled: true, gpuFound, engine: this.engineState }
+    if (!enabled) return { ...model, enabled: false, gpuFound, state: 'off', engine: null, error: undefined, index: null }
+    const index = model.state === 'ready' && this.indexer ? this.indexer.status() : null
+    if (this.engineError && model.state === 'ready') return { ...model, enabled: true, gpuFound, state: 'error', error: this.engineError, engine: null, index }
+    return { ...model, enabled: true, gpuFound, engine: this.engineState, index }
+  }
+
+  /** The background indexer, started whenever the AI is running. */
+  setIndexer(indexer: Indexer) {
+    this.indexer = indexer
+    indexer.setPaused(this.settings.get().ai.indexPaused)
+    indexer.on('status', () => this.emit('status', this.status()))
+  }
+
+  setIndexPaused(paused: boolean) {
+    this.settings.update({ ai: { indexPaused: paused } })
+    this.indexer?.setPaused(paused)
   }
 
   /** Call once the app is ready, with app.getGPUInfo('basic'). */
@@ -64,6 +80,7 @@ export class AiController extends EventEmitter {
       void this.models.ensure().then(() => this.startEngine())
     } else {
       this.models.cancel()
+      this.indexer?.stop()
       this.engine.stop()
       this.engineState = null
     }
@@ -79,8 +96,8 @@ export class AiController extends EventEmitter {
   }
 
   /** For indexing and search: embeddings of length 1, or an error if the AI isn't running. */
-  embedImages(paths: string[]): Promise<Float32Array[]> {
-    return this.engine.embedImages(paths)
+  embedImages(inputs: (string | Uint8Array)[]): Promise<Float32Array[]> {
+    return this.engine.embedImages(inputs)
   }
 
   embedText(text: string): Promise<Float32Array> {
@@ -99,6 +116,7 @@ export class AiController extends EventEmitter {
     try {
       this.engineState = await this.engine.start(this.models.dir, ai.gpuFound === true)
       log.info(`AI running on the ${this.engineState === 'gpu' ? 'graphics card' : 'processor'}`)
+      this.indexer?.start()
     } catch (e) {
       log.error('AI could not start', e)
       this.engine.stop()

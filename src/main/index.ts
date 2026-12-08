@@ -18,6 +18,7 @@ import { cleanQuery } from '@shared/query'
 import { placeIndex } from './library/places'
 import { AiController } from './ai/controller'
 import { AiEngine } from './ai/engine'
+import { Indexer } from './ai/indexer'
 import { ModelStore } from './ai/models'
 import { activeManifest } from './ai/manifest'
 
@@ -50,7 +51,13 @@ const aiWorker = join(__dirname, 'ai-worker.js').replace(`app.asar${sep}`, `app.
 const ai = new AiController(
   settings,
   new ModelStore(join(app.getPath('userData'), 'models'), activeManifest(), { fetch: (url, init) => net.fetch(String(url), init) }),
-  new AiEngine(() => utilityProcess.fork(aiWorker, [], { serviceName: 'MimoAlbum AI' }))
+  new AiEngine(() => {
+    const proc = utilityProcess.fork(aiWorker, [], { serviceName: 'MimoAlbum AI', stdio: 'pipe' })
+    // The AI process's own error output goes to the app log, so a crash leaves a trace.
+    proc.stderr?.on('data', (d: Buffer) => log.warn(`[AI] ${d.toString().trimEnd()}`))
+    proc.stdout?.on('data', (d: Buffer) => log.info(`[AI] ${d.toString().trimEnd()}`))
+    return proc
+  })
 )
 ai.on('status', (s) => broadcast(IPC.aiStatusChanged, s))
 
@@ -92,6 +99,24 @@ const broadcast = (channel: string, ...args: unknown[]) => {
 library.on('progress', (p) => broadcast(IPC.libraryProgress, p))
 library.on('changed', () => broadcast(IPC.libraryChanged))
 
+// AI index: embeds every item's thumbnail (videos: a few frames) in the background.
+const manifest = activeManifest()
+const indexer = manifest
+  ? new Indexer({
+    db: library.db,
+    model: `${manifest.id}@${manifest.version}`,
+    thumbnail: (src) => thumbnailer.get(src),
+    videoFrames: (src, n) => thumbnailer.videoFrames(src, n),
+    embed: (inputs) => ai.embedImages(inputs),
+    ready: () => ai.ready,
+    log
+  })
+  : null
+if (indexer) {
+  ai.setIndexer(indexer)
+  library.on('changed', () => indexer.wake())
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1280,
@@ -131,6 +156,10 @@ ipcMain.handle(IPC.aiSetEnabled, (_e, on: unknown) => {
   return ai.status()
 })
 ipcMain.handle(IPC.aiRetry, () => ai.retry())
+ipcMain.handle(IPC.aiSetIndexPaused, (_e, paused: unknown) => {
+  if (typeof paused === 'boolean') ai.setIndexPaused(paused)
+})
+ipcMain.on(IPC.aiActivity, () => indexer?.activity())
 ipcMain.handle(IPC.getAppInfo, (): AppInfo => ({
   name: app.getName(),
   version: app.getVersion(),

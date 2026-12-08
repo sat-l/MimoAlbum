@@ -33,6 +33,8 @@ export const IPC = {
   aiSetEnabled: 'ai:set-enabled',
   aiRetry: 'ai:retry',
   aiStatusChanged: 'ai:status-changed',
+  aiSetIndexPaused: 'ai:set-index-paused',
+  aiActivity: 'ai:activity',
   // Events from main to the UI
   libraryProgress: 'library:progress',
   libraryChanged: 'library:changed'
@@ -93,6 +95,10 @@ export interface MimoApi {
     setEnabled(on: boolean): Promise<AiStatus>
     /** Tries the model download again after an error. */
     retry(): Promise<void>
+    /** Pauses or resumes background indexing (remembered across restarts). */
+    setIndexPaused(paused: boolean): Promise<void>
+    /** Tells AI the user is scrolling or viewing, so indexing holds off for a moment. */
+    activity(): void
     /** Fires when the AI status or download progress changes. Returns an unsubscribe function. */
     onStatus(cb: (s: AiStatus) => void): () => void
   }
