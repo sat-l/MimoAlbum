@@ -1,29 +1,77 @@
 name: Release
 
-# Push a tag to release:
-#   v0.1.0-beta.1  -> pre-release (beta channel users get it)
-#   v0.1.0         -> stable release (waits for approval on the "production" environment)
+# Two ways to release:
+#   1. Actions -> Release -> "Run workflow" on main, type a version (e.g. 0.1.0-beta.1).
+#      The workflow creates the tag itself.
+#   2. Push a tag: v0.1.0-beta.1.
+# A version with a "-" (0.1.0-beta.1) is a pre-release for beta users; without (0.1.0) it is a
+# stable release and waits for approval on the "production" environment.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, e.g. 0.1.0-beta.1 (beta) or 0.1.0 (stable)'
+        required: true
 
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: windows-latest
-    environment: ${{ contains(github.ref_name, '-') && 'beta' || 'production' }}
+    environment: ${{ contains(github.event.inputs.version || github.ref_name, '-') && 'beta' || 'production' }}
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
+      - name: Work out the version
+        id: version
+        shell: bash
+        env:
+          INPUT: ${{ github.event.inputs.version }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            [[ "$GITHUB_REF" == "refs/heads/main" ]] || { echo "::error::Release from main only (this run is on $GITHUB_REF)"; exit 1; }
+            V="${INPUT#v}"
+          else
+            V="${GITHUB_REF_NAME#v}"
+          fi
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$ ]] || { echo "::error::Version '$V' must look like 0.1.0, 0.1.0-beta.1 or 0.1.0-rc.1"; exit 1; }
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+          echo "Releasing v$V" >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create the tag (button releases only)
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::$TAG already exists. Pick a new version."; exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "MimoAlbum $TAG"
+          git push origin "$TAG"
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Set version from tag
+      - name: Set version
         shell: bash
-        run: npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version
+        run: npm version "${{ steps.version.outputs.version }}" --no-git-tag-version --allow-same-version
       - run: npm test
       - run: npm run build
       - run: npx playwright test --trace off
@@ -31,8 +79,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then TYPE=prerelease; else TYPE=release; fi
+          if [[ "$VERSION" == *-* ]]; then TYPE=prerelease; else TYPE=release; fi
           npx electron-builder --win --publish always -c.publish.releaseType=$TYPE
 
   smoke-test:
@@ -44,7 +93,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -p '*.exe' -D installer
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*.exe' -D installer
       - name: Silent install
         shell: pwsh
         run: |

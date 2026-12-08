@@ -17,8 +17,12 @@ npm run dist:win   # build the Windows installer (best run on Windows or in CI)
 ```
 
 ## Releases
-Push a tag: `v0.1.0-beta.1` publishes a beta pre-release; `v0.1.0` publishes a stable release
-after approval. GitHub Actions builds, tests, publishes the installer, and smoke-tests it.
+GitHub → **Actions → Release → Run workflow** (on `main`), then type a version:
+- `0.1.0-beta.1` publishes a beta pre-release.
+- `0.1.0` publishes a stable release after approval on the `production` environment.
+
+The workflow creates the tag, builds, tests, publishes the installer to GitHub Releases, then
+installs and launches it as a smoke test. Pushing a tag such as `v0.1.0-beta.1` works too.
 
 ## Credits
 - Place names (offline, from photo GPS): [GeoNames](https://www.geonames.org), licensed

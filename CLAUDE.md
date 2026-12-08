@@ -42,7 +42,8 @@ edited videos. There is **no backend in v0.x**: user media never leaves the mach
    `status:needs-approval`.
 3. The owner approves by setting `status:ready`. **Only build issues labeled `status:ready`.**
 4. Development: `status:in-progress` -> PR -> CI green -> `status:in-review`.
-5. The owner merges. Releases: tag `vX.Y.Z-beta.N` for beta, `vX.Y.Z` for stable (needs approval).
+5. The owner merges. Releases: the owner runs Actions → Release → Run workflow with `X.Y.Z-beta.N`
+   (beta) or `X.Y.Z` (stable, needs approval). Claude sessions can't create tags.
 6. After a release: smoke test runs in CI; feedback and telemetry become new issues
    (`source:telemetry` / `source:feedback`).
 
