@@ -5,8 +5,12 @@ import type { MediaMetadata } from '@shared/media'
 import type { Album, LibraryFilter, LibraryFolder, LibraryStats, MediaDetail, MediaSummary, Tag, TimelineEntry } from '@shared/library'
 import { basename, dirname as parentDir } from 'node:path'
 import type { ThumbSource } from '../thumbs/thumbnailer'
+import { cameraLabel, foldText, likePattern, searchWords, type Camera, type LibraryQuery } from '@shared/query'
 
-const SCHEMA_VERSION = 2
+const SCHEMA_VERSION = 3
+
+/** GPS -> place label ("Paris, Île-de-France, France"), or null when nowhere near a known place. */
+export type Geocoder = (lat: number, lon: number) => string | null
 
 /** The first schema. Exported so tests can build a v1 library and check the upgrade. */
 export const SCHEMA_V1 = `
@@ -104,7 +108,37 @@ export class LibraryDb {
         CREATE INDEX media_tags_tag ON media_tags(tag_id);
       `)
     }
+    if (version < 3) {
+      // Search and filters (#6): a readable camera name, and the place name from GPS ('' = no place nearby).
+      this.db.exec(`
+        ALTER TABLE media ADD COLUMN camera TEXT;
+        ALTER TABLE media ADD COLUMN place TEXT;
+        ALTER TABLE media ADD COLUMN place_key TEXT;
+        CREATE INDEX media_camera ON media(camera);
+      `)
+      const rows = this.db.prepare('SELECT id, make, model FROM media WHERE make IS NOT NULL OR model IS NOT NULL').all() as {
+        id: number; make: string | null; model: string | null
+      }[]
+      const upd = this.db.prepare('UPDATE media SET camera = ? WHERE id = ?')
+      this.transaction(() => rows.forEach((r) => upd.run(cameraLabel(r.make, r.model), r.id)))
+    }
     this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+  }
+
+  private geocode: Geocoder | null = null
+
+  /** Turns on place names. Fills in items that have GPS but no place yet (older libraries, or imported before this). */
+  setGeocoder(geocode: Geocoder) {
+    this.geocode = geocode
+    const rows = this.stmt('SELECT id, lat, lon FROM media WHERE lat IS NOT NULL AND lon IS NOT NULL AND place IS NULL').all() as {
+      id: number; lat: number; lon: number
+    }[]
+    const upd = this.stmt('UPDATE media SET place = ?, place_key = ? WHERE id = ?')
+    this.transaction(() => rows.forEach((r) => {
+      const place = geocode(r.lat, r.lon) ?? ''
+      upd.run(place, foldText(place), r.id)
+    }))
+    return rows.length
   }
 
   private stmt(sql: string): StatementSync {
@@ -160,21 +194,31 @@ export class LibraryDb {
   upsertMedia(folderId: number, path: string, size: number, mtimeMs: number, m: MediaMetadata) {
     this.stmt(
       `INSERT INTO media (folder_id, path, size, mtime_ms, kind, width, height, orientation, captured_at,
-         captured_at_source, has_time_zone, sort_key, make, model, lat, lon, alt, duration_sec, errors, indexed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         captured_at_source, has_time_zone, sort_key, make, model, lat, lon, alt, duration_sec, errors, indexed_at,
+         camera, place, place_key)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(path) DO UPDATE SET
          folder_id = excluded.folder_id, size = excluded.size, mtime_ms = excluded.mtime_ms, kind = excluded.kind,
          width = excluded.width, height = excluded.height, orientation = excluded.orientation,
          captured_at = excluded.captured_at, captured_at_source = excluded.captured_at_source,
          has_time_zone = excluded.has_time_zone, sort_key = excluded.sort_key, make = excluded.make,
          model = excluded.model, lat = excluded.lat, lon = excluded.lon, alt = excluded.alt,
-         duration_sec = excluded.duration_sec, errors = excluded.errors, indexed_at = excluded.indexed_at`
+         duration_sec = excluded.duration_sec, errors = excluded.errors, indexed_at = excluded.indexed_at,
+         camera = excluded.camera, place = excluded.place, place_key = excluded.place_key`
     ).run(
       folderId, path, size, mtimeMs, m.kind, m.width, m.height, m.orientation, m.capturedAt, m.capturedAtSource,
       m.hasTimeZone ? 1 : 0, captureSortKey(m.capturedAt, m.hasTimeZone), m.make, m.model,
       m.gps?.lat ?? null, m.gps?.lon ?? null, m.gps?.alt ?? null, m.durationSec,
-      m.errors.length ? JSON.stringify(m.errors) : null, new Date().toISOString()
+      m.errors.length ? JSON.stringify(m.errors) : null, new Date().toISOString(),
+      cameraLabel(m.make, m.model), ...this.placeFor(m)
     )
+  }
+
+  /** [place, place_key]; null place means "not looked up yet" (no geocoder), '' means "nowhere known". */
+  private placeFor(m: MediaMetadata): [string | null, string | null] {
+    if (!m.gps || !this.geocode) return [null, null]
+    const place = this.geocode(m.gps.lat, m.gps.lon) ?? ''
+    return [place, foldText(place)]
   }
 
   /** A file was moved or renamed: keep its row (and later its albums/tags), just update the path. */
@@ -203,17 +247,69 @@ export class LibraryDb {
   }
 
   /** Everything the grid needs, in display order. About 30 bytes per item. */
-  timeline(filter: LibraryFilter = { type: 'all' }): TimelineEntry[] {
-    const where =
-      filter.type === 'favorites' ? 'WHERE favorite = 1'
-      : filter.type === 'album' ? 'WHERE id IN (SELECT media_id FROM album_items WHERE album_id = ?)'
-      : filter.type === 'tag' ? 'WHERE id IN (SELECT media_id FROM media_tags WHERE tag_id = ?)'
-      : ''
-    const args = filter.type === 'album' || filter.type === 'tag' ? [filter.id] : []
-    const rows = this.stmt(
-      `SELECT id, kind, substr(captured_at, 1, 7) AS month, duration_sec, favorite FROM media ${where} ORDER BY sort_key DESC, id DESC`
-    ).all(...args) as { id: number; kind: string; month: string; duration_sec: number | null; favorite: number }[]
+  /** Item ids in display order (newest first) for a view, narrowed by search and filters. */
+  timeline(filter: LibraryFilter = { type: 'all' }, query: LibraryQuery = {}): TimelineEntry[] {
+    const where: string[] = []
+    const args: (string | number)[] = []
+    if (filter.type === 'favorites' || query.favorites) where.push('favorite = 1')
+    for (const albumId of [filter.type === 'album' ? filter.id : null, query.albumId]) {
+      if (albumId) {
+        where.push('id IN (SELECT media_id FROM album_items WHERE album_id = ?)')
+        args.push(albumId)
+      }
+    }
+    for (const tagId of [filter.type === 'tag' ? filter.id : null, query.tagId]) {
+      if (tagId) {
+        where.push('id IN (SELECT media_id FROM media_tags WHERE tag_id = ?)')
+        args.push(tagId)
+      }
+    }
+    if (query.kind) {
+      where.push('kind = ?')
+      args.push(query.kind)
+    }
+    if (query.camera) {
+      where.push('camera = ?')
+      args.push(query.camera)
+    }
+    // Dates compare as text on the photo's own clock ('2023-07-14T18:32...' starts with the date).
+    if (query.from) {
+      where.push('substr(captured_at, 1, 10) >= ?')
+      args.push(query.from)
+    }
+    if (query.to) {
+      where.push('substr(captured_at, 1, 10) <= ?')
+      args.push(query.to)
+    }
+    const words = searchWords(query.text)
+    if (words.length) {
+      // Tags and albums are small tables: match them here (accent-insensitive), then filter media by id.
+      const tags = this.stmt('SELECT id, name FROM tags').all() as { id: number; name: string }[]
+      const albums = this.stmt('SELECT id, name FROM albums').all() as { id: number; name: string }[]
+      for (const w of words) {
+        const tagIds = tags.filter((t) => foldText(t.name).includes(w)).map((t) => t.id)
+        const albumIds = albums.filter((a) => foldText(a.name).includes(w)).map((a) => a.id)
+        const any = [`place_key LIKE ? ESCAPE '\\'`, `camera LIKE ? ESCAPE '\\'`]
+        args.push(likePattern(w), likePattern(w))
+        if (tagIds.length) any.push(`id IN (SELECT media_id FROM media_tags WHERE tag_id IN (${tagIds.join(',')}))`)
+        if (albumIds.length) any.push(`id IN (SELECT media_id FROM album_items WHERE album_id IN (${albumIds.join(',')}))`)
+        where.push(`(${any.join(' OR ')})`)
+      }
+    }
+    const sql = `SELECT id, kind, substr(captured_at, 1, 7) AS month, duration_sec, favorite FROM media
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY sort_key DESC, id DESC`
+    // Search SQL varies with the words, so don't cache those statements.
+    const rows = (words.length ? this.db.prepare(sql) : this.stmt(sql)).all(...args) as {
+      id: number; kind: string; month: string; duration_sec: number | null; favorite: number
+    }[]
     return rows.map((r) => [r.id, r.kind === 'video' ? 'v' : 'p', r.month, r.duration_sec, r.favorite ? 1 : 0])
+  }
+
+  /** Cameras in the library, most used first. */
+  cameras(): Camera[] {
+    return (this.stmt('SELECT camera, COUNT(*) AS n FROM media WHERE camera IS NOT NULL GROUP BY camera ORDER BY n DESC, camera').all() as {
+      camera: string; n: number
+    }[]).map((r) => ({ name: r.camera, count: r.n }))
   }
 
   // ---- Favorites, albums, tags ------------------------------------------------------------
@@ -298,13 +394,13 @@ export class LibraryDb {
   detail(id: number): MediaDetail | null {
     const r = this.stmt(
       `SELECT id, path, kind, width, height, captured_at, captured_at_source, has_time_zone, make, model,
-              lat, lon, alt, duration_sec, size FROM media WHERE id = ?`
+              lat, lon, alt, duration_sec, size, place FROM media WHERE id = ?`
     ).get(id) as
       | {
           id: number; path: string; kind: 'photo' | 'video'; width: number | null; height: number | null
           captured_at: string; captured_at_source: 'exif' | 'video' | 'file'; has_time_zone: number
           make: string | null; model: string | null; lat: number | null; lon: number | null; alt: number | null
-          duration_sec: number | null; size: number
+          duration_sec: number | null; size: number; place: string | null
         }
       | undefined
     if (!r) return null
@@ -321,7 +417,7 @@ export class LibraryDb {
       id: r.id, name: basename(r.path), folder: parentDir(r.path), kind: r.kind, width: r.width, height: r.height,
       capturedAt: r.captured_at, capturedAtSource: r.captured_at_source, hasTimeZone: !!r.has_time_zone,
       make: r.make, model: r.model, gps: r.lat !== null && r.lon !== null ? { lat: r.lat, lon: r.lon, alt: r.alt } : null,
-      durationSec: r.duration_sec, size: r.size
+      durationSec: r.duration_sec, size: r.size, place: r.place || null
     }
   }
 

@@ -94,6 +94,8 @@ export interface MediaDetail {
   make: string | null
   model: string | null
   gps: { lat: number; lon: number; alt: number | null } | null
+  /** Nearest known place to the GPS position ("Paris, Île-de-France, France"), if any. */
+  place: string | null
   durationSec: number | null
   size: number
   favorite: boolean

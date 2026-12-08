@@ -53,6 +53,10 @@ export function SettingsPanel({ lib }: { lib: LibraryState }) {
           <option value="beta">Beta (early features)</option>
         </select>
       </label>
+      <h2>About</h2>
+      <p className="muted" data-testid="credits">
+        Place names come from GeoNames (geonames.org), licensed CC BY 4.0, and are looked up on this computer.
+      </p>
     </section>
   )
 }

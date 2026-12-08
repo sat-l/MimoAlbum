@@ -1,0 +1,8 @@
+# PLACEHOLDER until `node scripts/build-places.mjs` generates the full GeoNames table.
+# Format: lat	lon	name	region	country. Data: GeoNames (CC BY 4.0).
+-33.8679	151.2073	Sydney	New South Wales	Australia
+-22.9064	-43.1822	Rio de Janeiro	Rio de Janeiro	Brazil
+35.6895	139.6917	Tokyo	Tokyo	Japan
+37.7749	-122.4194	San Francisco	California	United States
+47.3667	8.5500	Zürich	Zurich	Switzerland
+48.8534	2.3488	Paris	Île-de-France	France

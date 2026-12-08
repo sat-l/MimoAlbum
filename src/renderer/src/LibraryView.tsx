@@ -4,6 +4,8 @@ import type { LibraryState } from './useLibrary'
 import { PhotoGrid } from './PhotoGrid'
 import { Viewer } from './Viewer'
 import { SelectionBar } from './SelectionBar'
+import { SearchBar } from './SearchBar'
+import { isEmptyQuery, type LibraryQuery } from '@shared/query'
 import type { PromptRequest } from './Prompt'
 import type { View } from './App'
 import { EMPTY_SELECTION, clickTile, pruneSelection, type SelectionState } from './selection'
@@ -13,16 +15,19 @@ const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n ==
 interface Props {
   lib: LibraryState
   filter: LibraryFilter
+  query: LibraryQuery
+  onQuery: (q: LibraryQuery) => void
   onPrompt: (p: PromptRequest) => void
   onNavigate: (v: View) => void
 }
 
-export function LibraryView({ lib, filter, onPrompt, onNavigate }: Props) {
+export function LibraryView({ lib, filter, query, onQuery, onPrompt, onNavigate }: Props) {
   const { stats, progress, loaded, timeline } = lib
   const total = stats.photos + stats.videos
   const [open, setOpen] = useState<number | null>(null)
   const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION)
   const ids = timeline.map((t) => t[0])
+  const searching = !isEmptyQuery(query)
   const album = filter.type === 'album' ? lib.albums.find((a) => a.id === filter.id) : undefined
   const tag = filter.type === 'tag' ? lib.tags.find((t) => t.id === filter.id) : undefined
 
@@ -87,8 +92,15 @@ export function LibraryView({ lib, filter, onPrompt, onNavigate }: Props) {
       {progress && <ScanBar lib={lib} />}
       <header className="library-header">
         <h1 data-testid="view-title">{title}</h1>
-        <span className="muted" data-testid="library-count" data-total={filter.type === 'all' ? total : timeline.length}>
-          {filter.type === 'all' ? `${plural(stats.photos, 'photo')} · ${plural(stats.videos, 'video')}` : plural(timeline.length, 'item')}
+        <span
+          className="muted"
+          data-testid="library-count"
+          data-total={filter.type === 'all' && !searching ? total : timeline.length}
+          data-query-ms={lib.queryMs ?? undefined}
+        >
+          {searching ? plural(timeline.length, 'result')
+            : filter.type === 'all' ? `${plural(stats.photos, 'photo')} · ${plural(stats.videos, 'video')}`
+            : plural(timeline.length, 'item')}
         </span>
         <div className="header-actions">
           {album && (
@@ -100,13 +112,15 @@ export function LibraryView({ lib, filter, onPrompt, onNavigate }: Props) {
           {filter.type === 'all' && <button onClick={lib.addFolder} data-testid="import-folder">Import folder…</button>}
         </div>
       </header>
+      <SearchBar lib={lib} filter={filter} query={query} onQuery={onQuery} />
       {selection.selected.size > 0 && (
         <SelectionBar lib={lib} filter={filter} ids={[...selection.selected]} onPrompt={onPrompt} onClear={() => setSelection(EMPTY_SELECTION)} />
       )}
       {timeline.length === 0 ? (
         <div className="empty" data-testid="view-empty">
           <p>
-            {filter.type === 'favorites' ? 'No favorites yet. Select photos and press ♥, or press F in the viewer.'
+            {searching ? 'No matches. Try other words or clear the filters.'
+              : filter.type === 'favorites' ? 'No favorites yet. Select photos and press ♥, or press F in the viewer.'
               : filter.type === 'album' ? 'This album is empty. Select photos in your library and choose “Add to album”.'
               : 'Nothing here.'}
           </p>

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Album, LibraryFilter, LibraryFolder, LibraryStats, ScanProgress, Tag, TimelineEntry } from '@shared/library'
+import type { Camera, LibraryQuery } from '@shared/query'
 
 /** Live library state for the current view, kept up to date by events from main. */
-export function useLibrary(filter: LibraryFilter) {
+export function useLibrary(filter: LibraryFilter, query: LibraryQuery = {}) {
   const [folders, setFolders] = useState<LibraryFolder[]>([])
   const [stats, setStats] = useState<LibraryStats>({ photos: 0, videos: 0, folders: 0 })
   const [progress, setProgress] = useState<ScanProgress | null>(null)
@@ -10,17 +11,26 @@ export function useLibrary(filter: LibraryFilter) {
   const [timeline, setTimeline] = useState<TimelineEntry[]>([])
   const [albums, setAlbums] = useState<Album[]>([])
   const [tags, setTags] = useState<Tag[]>([])
-  const filterKey = JSON.stringify(filter)
+  const [cameras, setCameras] = useState<Camera[]>([])
+  /** How long the last timeline query took, end to end (for the speed test and diagnostics). */
+  const [queryMs, setQueryMs] = useState<number | null>(null)
+  const filterKey = JSON.stringify([filter, query])
+  const seq = useRef(0)
 
   const refresh = useCallback(async () => {
-    const f = JSON.parse(filterKey) as LibraryFilter
-    const [fo, s, t, a, tg] = await Promise.all([
+    const [f, q] = JSON.parse(filterKey) as [LibraryFilter, LibraryQuery]
+    const mine = ++seq.current
+    const t0 = performance.now()
+    const [fo, s, t, a, tg, c] = await Promise.all([
       window.mimo.library.folders(),
       window.mimo.library.stats(),
-      window.mimo.library.timeline(f),
+      window.mimo.library.timeline(f, q).then((r) => (setQueryMs(Math.round(performance.now() - t0)), r)),
       window.mimo.albums.list(),
-      window.mimo.tags.list()
+      window.mimo.tags.list(),
+      window.mimo.library.cameras()
     ])
+    if (mine !== seq.current) return // a newer search is on its way: don't show stale results
+    setCameras(c)
     setFolders(fo)
     setStats(s)
     setTimeline(t)
@@ -57,7 +67,7 @@ export function useLibrary(filter: LibraryFilter) {
     refresh()
   }, [refresh])
 
-  return { folders, stats, progress, loaded, timeline, albums, tags, addFolder, removeFolder, cancel: window.mimo.library.cancelScan, refresh }
+  return { folders, stats, progress, loaded, timeline, albums, tags, cameras, queryMs, addFolder, removeFolder, cancel: window.mimo.library.cancelScan, refresh }
 }
 
 export type LibraryState = ReturnType<typeof useLibrary>
