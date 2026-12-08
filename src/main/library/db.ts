@@ -2,11 +2,45 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { MediaMetadata } from '@shared/media'
-import type { LibraryFolder, LibraryStats, MediaDetail, MediaSummary, TimelineEntry } from '@shared/library'
+import type { Album, LibraryFilter, LibraryFolder, LibraryStats, MediaDetail, MediaSummary, Tag, TimelineEntry } from '@shared/library'
 import { basename, dirname as parentDir } from 'node:path'
 import type { ThumbSource } from '../thumbs/thumbnailer'
 
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 2
+
+/** The first schema. Exported so tests can build a v1 library and check the upgrade. */
+export const SCHEMA_V1 = `
+        CREATE TABLE folders (
+          id INTEGER PRIMARY KEY,
+          path TEXT NOT NULL UNIQUE,
+          added_at TEXT NOT NULL
+        );
+        CREATE TABLE media (
+          id INTEGER PRIMARY KEY,
+          folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+          path TEXT NOT NULL UNIQUE,
+          size INTEGER NOT NULL,
+          mtime_ms REAL NOT NULL,
+          kind TEXT NOT NULL,
+          width INTEGER,
+          height INTEGER,
+          orientation INTEGER NOT NULL DEFAULT 1,
+          captured_at TEXT NOT NULL,
+          captured_at_source TEXT NOT NULL,
+          has_time_zone INTEGER NOT NULL,
+          sort_key INTEGER NOT NULL,
+          make TEXT,
+          model TEXT,
+          lat REAL,
+          lon REAL,
+          alt REAL,
+          duration_sec REAL,
+          errors TEXT,
+          indexed_at TEXT NOT NULL
+        );
+        CREATE INDEX media_folder ON media(folder_id);
+        CREATE INDEX media_sort ON media(sort_key DESC);
+      `
 
 /** What we remember about a file on disk, to detect changes without re-reading it. */
 export interface FileStamp {
@@ -40,37 +74,34 @@ export class LibraryDb {
   private migrate() {
     const version = (this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
     if (version < 1) {
+      this.db.exec(SCHEMA_V1)
+    }
+    if (version < 2) {
+      // Albums, tags and favorites live only in the database; files on disk are never touched.
       this.db.exec(`
-        CREATE TABLE folders (
+        ALTER TABLE media ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE albums (
           id INTEGER PRIMARY KEY,
-          path TEXT NOT NULL UNIQUE,
-          added_at TEXT NOT NULL
+          name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+          created_at TEXT NOT NULL
         );
-        CREATE TABLE media (
+        CREATE TABLE album_items (
+          album_id INTEGER NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+          media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+          added_at TEXT NOT NULL,
+          PRIMARY KEY (album_id, media_id)
+        );
+        CREATE INDEX album_items_media ON album_items(media_id);
+        CREATE TABLE tags (
           id INTEGER PRIMARY KEY,
-          folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
-          path TEXT NOT NULL UNIQUE,
-          size INTEGER NOT NULL,
-          mtime_ms REAL NOT NULL,
-          kind TEXT NOT NULL,
-          width INTEGER,
-          height INTEGER,
-          orientation INTEGER NOT NULL DEFAULT 1,
-          captured_at TEXT NOT NULL,
-          captured_at_source TEXT NOT NULL,
-          has_time_zone INTEGER NOT NULL,
-          sort_key INTEGER NOT NULL,
-          make TEXT,
-          model TEXT,
-          lat REAL,
-          lon REAL,
-          alt REAL,
-          duration_sec REAL,
-          errors TEXT,
-          indexed_at TEXT NOT NULL
+          name TEXT NOT NULL UNIQUE COLLATE NOCASE
         );
-        CREATE INDEX media_folder ON media(folder_id);
-        CREATE INDEX media_sort ON media(sort_key DESC);
+        CREATE TABLE media_tags (
+          media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+          tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+          PRIMARY KEY (media_id, tag_id)
+        );
+        CREATE INDEX media_tags_tag ON media_tags(tag_id);
       `)
     }
     this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
@@ -172,11 +203,96 @@ export class LibraryDb {
   }
 
   /** Everything the grid needs, in display order. About 30 bytes per item. */
-  timeline(): TimelineEntry[] {
+  timeline(filter: LibraryFilter = { type: 'all' }): TimelineEntry[] {
+    const where =
+      filter.type === 'favorites' ? 'WHERE favorite = 1'
+      : filter.type === 'album' ? 'WHERE id IN (SELECT media_id FROM album_items WHERE album_id = ?)'
+      : filter.type === 'tag' ? 'WHERE id IN (SELECT media_id FROM media_tags WHERE tag_id = ?)'
+      : ''
+    const args = filter.type === 'album' || filter.type === 'tag' ? [filter.id] : []
     const rows = this.stmt(
-      `SELECT id, kind, substr(captured_at, 1, 7) AS month, duration_sec FROM media ORDER BY sort_key DESC, id DESC`
-    ).all() as { id: number; kind: string; month: string; duration_sec: number | null }[]
-    return rows.map((r) => [r.id, r.kind === 'video' ? 'v' : 'p', r.month, r.duration_sec])
+      `SELECT id, kind, substr(captured_at, 1, 7) AS month, duration_sec, favorite FROM media ${where} ORDER BY sort_key DESC, id DESC`
+    ).all(...args) as { id: number; kind: string; month: string; duration_sec: number | null; favorite: number }[]
+    return rows.map((r) => [r.id, r.kind === 'video' ? 'v' : 'p', r.month, r.duration_sec, r.favorite ? 1 : 0])
+  }
+
+  // ---- Favorites, albums, tags ------------------------------------------------------------
+
+  /** Keeps only ids of items that exist, so bad input from the UI can't create dangling rows. */
+  private existing(ids: number[]): number[] {
+    const has = this.stmt('SELECT 1 FROM media WHERE id = ?')
+    return [...new Set(ids)].filter((id) => has.get(id))
+  }
+
+  setFavorite(ids: number[], favorite: boolean) {
+    const upd = this.stmt('UPDATE media SET favorite = ? WHERE id = ?')
+    this.transaction(() => ids.forEach((id) => upd.run(favorite ? 1 : 0, id)))
+  }
+
+  albums(): Album[] {
+    return (this.stmt(
+      `SELECT a.id, a.name, COUNT(m.id) AS count,
+         (SELECT m2.id FROM album_items ai2 JOIN media m2 ON m2.id = ai2.media_id
+          WHERE ai2.album_id = a.id ORDER BY m2.sort_key DESC LIMIT 1) AS cover_id
+       FROM albums a LEFT JOIN album_items ai ON ai.album_id = a.id LEFT JOIN media m ON m.id = ai.media_id
+       GROUP BY a.id ORDER BY a.name COLLATE NOCASE`
+    ).all() as { id: number; name: string; count: number; cover_id: number | null }[]).map((r) => ({
+      id: r.id, name: r.name, count: r.count, coverId: r.cover_id
+    }))
+  }
+
+  /** Creates an album, or returns the existing one with the same name (case-insensitive). */
+  createAlbum(name: string): Album {
+    this.stmt('INSERT OR IGNORE INTO albums (name, created_at) VALUES (?, ?)').run(name, new Date().toISOString())
+    return this.albums().find((a) => a.name.toLowerCase() === name.toLowerCase())!
+  }
+
+  /** Returns false if another album already has that name. */
+  renameAlbum(id: number, name: string): boolean {
+    const clash = this.stmt('SELECT id FROM albums WHERE name = ? AND id != ?').get(name, id)
+    if (clash) return false
+    this.stmt('UPDATE albums SET name = ? WHERE id = ?').run(name, id)
+    return true
+  }
+
+  deleteAlbum(id: number) {
+    this.stmt('DELETE FROM albums WHERE id = ?').run(id)
+  }
+
+  addToAlbum(albumId: number, ids: number[]) {
+    if (!this.stmt('SELECT 1 FROM albums WHERE id = ?').get(albumId)) return
+    const ins = this.stmt('INSERT OR IGNORE INTO album_items (album_id, media_id, added_at) VALUES (?, ?, ?)')
+    const now = new Date().toISOString()
+    this.transaction(() => this.existing(ids).forEach((id) => ins.run(albumId, id, now)))
+  }
+
+  removeFromAlbum(albumId: number, ids: number[]) {
+    const del = this.stmt('DELETE FROM album_items WHERE album_id = ? AND media_id = ?')
+    this.transaction(() => ids.forEach((id) => del.run(albumId, id)))
+  }
+
+  tags(): Tag[] {
+    return this.stmt(
+      `SELECT t.id, t.name, COUNT(mt.media_id) AS count FROM tags t JOIN media_tags mt ON mt.tag_id = t.id
+       GROUP BY t.id ORDER BY t.name COLLATE NOCASE`
+    ).all() as unknown as Tag[]
+  }
+
+  addTag(ids: number[], name: string): Tag {
+    this.stmt('INSERT OR IGNORE INTO tags (name) VALUES (?)').run(name)
+    const tag = this.stmt('SELECT id, name FROM tags WHERE name = ?').get(name) as { id: number; name: string }
+    const ins = this.stmt('INSERT OR IGNORE INTO media_tags (media_id, tag_id) VALUES (?, ?)')
+    this.transaction(() => this.existing(ids).forEach((id) => ins.run(id, tag.id)))
+    return { ...tag, count: (this.stmt('SELECT COUNT(*) AS n FROM media_tags WHERE tag_id = ?').get(tag.id) as { n: number }).n }
+  }
+
+  /** Removes a tag from items; a tag no item uses any more is deleted. */
+  removeTag(ids: number[], tagId: number) {
+    const del = this.stmt('DELETE FROM media_tags WHERE media_id = ? AND tag_id = ?')
+    this.transaction(() => {
+      ids.forEach((id) => del.run(id, tagId))
+      this.stmt('DELETE FROM tags WHERE id = ? AND NOT EXISTS (SELECT 1 FROM media_tags WHERE tag_id = ?)').run(tagId, tagId)
+    })
   }
 
   detail(id: number): MediaDetail | null {
@@ -192,7 +308,16 @@ export class LibraryDb {
         }
       | undefined
     if (!r) return null
+    const favorite = !!(this.stmt('SELECT favorite FROM media WHERE id = ?').get(id) as { favorite: number }).favorite
+    const tags = this.stmt(
+      `SELECT t.id, t.name, (SELECT COUNT(*) FROM media_tags x WHERE x.tag_id = t.id) AS count
+       FROM media_tags mt JOIN tags t ON t.id = mt.tag_id WHERE mt.media_id = ? ORDER BY t.name COLLATE NOCASE`
+    ).all(id) as unknown as Tag[]
+    const albums = this.stmt(
+      'SELECT a.id, a.name FROM album_items ai JOIN albums a ON a.id = ai.album_id WHERE ai.media_id = ? ORDER BY a.name COLLATE NOCASE'
+    ).all(id) as { id: number; name: string }[]
     return {
+      favorite, tags, albums,
       id: r.id, name: basename(r.path), folder: parentDir(r.path), kind: r.kind, width: r.width, height: r.height,
       capturedAt: r.captured_at, capturedAtSource: r.captured_at_source, hasTimeZone: !!r.has_time_zone,
       make: r.make, model: r.model, gps: r.lat !== null && r.lon !== null ? { lat: r.lat, lon: r.lon, alt: r.alt } : null,

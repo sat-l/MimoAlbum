@@ -4,7 +4,7 @@ import { GAP, HEADER_HEIGHT, buildLayout, fitColumns, formatDuration, monthLabel
 
 const items = (spec: [string, number][]): TimelineEntry[] => {
   let id = 1
-  return spec.flatMap(([month, n]) => Array.from({ length: n }, () => [id++, 'p', month, null] as TimelineEntry))
+  return spec.flatMap(([month, n]) => Array.from({ length: n }, () => [id++, 'p', month, null, 0] as TimelineEntry))
 }
 
 describe('fitColumns', () => {

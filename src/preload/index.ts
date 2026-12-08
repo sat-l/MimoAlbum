@@ -18,13 +18,27 @@ const api: MimoApi = {
     removeFolder: (id) => ipcRenderer.invoke(IPC.libraryRemoveFolder, id),
     stats: () => ipcRenderer.invoke(IPC.libraryStats),
     list: (offset, limit) => ipcRenderer.invoke(IPC.libraryList, offset, limit),
-    timeline: () => ipcRenderer.invoke(IPC.libraryTimeline),
+    timeline: (filter) => ipcRenderer.invoke(IPC.libraryTimeline, filter),
+    setFavorite: (ids, favorite) => ipcRenderer.invoke(IPC.itemsFavorite, ids, favorite),
     item: (id) => ipcRenderer.invoke(IPC.libraryItem, id),
     showInFolder: (id) => ipcRenderer.invoke(IPC.libraryShowInFolder, id),
     cancelScan: () => ipcRenderer.invoke(IPC.libraryCancel),
     rescan: () => ipcRenderer.invoke(IPC.libraryRescan),
     onProgress: (cb) => subscribe(IPC.libraryProgress, cb),
     onChanged: (cb) => subscribe(IPC.libraryChanged, cb)
+  },
+  albums: {
+    list: () => ipcRenderer.invoke(IPC.albumsList),
+    create: (name) => ipcRenderer.invoke(IPC.albumsCreate, name),
+    rename: (id, name) => ipcRenderer.invoke(IPC.albumsRename, id, name),
+    delete: (id) => ipcRenderer.invoke(IPC.albumsDelete, id),
+    add: (albumId, ids) => ipcRenderer.invoke(IPC.albumsAdd, albumId, ids),
+    remove: (albumId, ids) => ipcRenderer.invoke(IPC.albumsRemove, albumId, ids)
+  },
+  tags: {
+    list: () => ipcRenderer.invoke(IPC.tagsList),
+    add: (ids, name) => ipcRenderer.invoke(IPC.tagsAdd, ids, name),
+    remove: (ids, tagId) => ipcRenderer.invoke(IPC.tagsRemove, ids, tagId)
   }
 }
 

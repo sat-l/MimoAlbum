@@ -13,6 +13,7 @@ import { Thumbnailer, ffmpegPath } from './thumbs/thumbnailer'
 import { createHeicWorker } from './thumbs/heic'
 import { NATIVE_IMAGE_EXTENSIONS, serveFile } from './media-server'
 import { extensionOf } from '@shared/media'
+import { cleanName, type LibraryFilter } from '@shared/library'
 
 // Thumbnails are served to the UI from this custom scheme (must be registered before ready).
 protocol.registerSchemesAsPrivileged([
@@ -131,7 +132,49 @@ ipcMain.handle(IPC.libraryStats, () => library.db.stats())
 ipcMain.handle(IPC.libraryList, (_e, offset: unknown, limit: unknown) =>
   library.db.listMedia(clampInt(offset, 0, Number.MAX_SAFE_INTEGER, 0), clampInt(limit, 1, 1000, 200))
 )
-ipcMain.handle(IPC.libraryTimeline, () => library.db.timeline())
+/** Validates a list of item ids from the UI (integers, no more than the library could hold). */
+const toIds = (v: unknown): number[] => (Array.isArray(v) && v.length <= 1_000_000 ? v.filter(isId) : [])
+const toFilter = (v: unknown): LibraryFilter => {
+  const f = (typeof v === 'object' && v ? v : {}) as { type?: unknown; id?: unknown }
+  if (f.type === 'favorites') return { type: 'favorites' }
+  if ((f.type === 'album' || f.type === 'tag') && isId(f.id)) return { type: f.type, id: f.id }
+  return { type: 'all' }
+}
+/** Runs a change to albums/tags/favorites, then tells every window to refresh. */
+const change = <T>(fn: () => T): T => {
+  const result = fn()
+  broadcast(IPC.libraryChanged)
+  return result
+}
+
+ipcMain.handle(IPC.libraryTimeline, (_e, filter: unknown) => library.db.timeline(toFilter(filter)))
+ipcMain.handle(IPC.itemsFavorite, (_e, ids: unknown, fav: unknown) => change(() => library.db.setFavorite(toIds(ids), fav === true)))
+ipcMain.handle(IPC.albumsList, () => library.db.albums())
+ipcMain.handle(IPC.albumsCreate, (_e, name: unknown) => {
+  const n = cleanName(name)
+  return n ? change(() => library.db.createAlbum(n)) : null
+})
+ipcMain.handle(IPC.albumsRename, (_e, id: unknown, name: unknown) => {
+  const n = cleanName(name)
+  return isId(id) && n ? change(() => library.db.renameAlbum(id, n)) : false
+})
+ipcMain.handle(IPC.albumsDelete, (_e, id: unknown) => {
+  if (isId(id)) change(() => library.db.deleteAlbum(id))
+})
+ipcMain.handle(IPC.albumsAdd, (_e, albumId: unknown, ids: unknown) => {
+  if (isId(albumId)) change(() => library.db.addToAlbum(albumId, toIds(ids)))
+})
+ipcMain.handle(IPC.albumsRemove, (_e, albumId: unknown, ids: unknown) => {
+  if (isId(albumId)) change(() => library.db.removeFromAlbum(albumId, toIds(ids)))
+})
+ipcMain.handle(IPC.tagsList, () => library.db.tags())
+ipcMain.handle(IPC.tagsAdd, (_e, ids: unknown, name: unknown) => {
+  const n = cleanName(name, 50)
+  return n ? change(() => library.db.addTag(toIds(ids), n)) : null
+})
+ipcMain.handle(IPC.tagsRemove, (_e, ids: unknown, tagId: unknown) => {
+  if (isId(tagId)) change(() => library.db.removeTag(toIds(ids), tagId))
+})
 ipcMain.handle(IPC.libraryItem, (_e, id: unknown) => (isId(id) ? library.db.detail(id) : null))
 ipcMain.handle(IPC.libraryShowInFolder, (_e, id: unknown) => {
   const src = isId(id) ? library.db.thumbSource(id) : null

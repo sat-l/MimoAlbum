@@ -1,5 +1,5 @@
 import type { Settings } from './settings'
-import type { LibraryFolder, LibraryStats, MediaDetail, MediaSummary, ScanProgress, TimelineEntry } from './library'
+import type { Album, LibraryFilter, LibraryFolder, LibraryStats, MediaDetail, MediaSummary, ScanProgress, Tag, TimelineEntry } from './library'
 
 export const IPC = {
   getSettings: 'settings:get',
@@ -13,6 +13,16 @@ export const IPC = {
   libraryList: 'library:list',
   libraryTimeline: 'library:timeline',
   libraryItem: 'library:item',
+  albumsList: 'albums:list',
+  albumsCreate: 'albums:create',
+  albumsRename: 'albums:rename',
+  albumsDelete: 'albums:delete',
+  albumsAdd: 'albums:add',
+  albumsRemove: 'albums:remove',
+  tagsList: 'tags:list',
+  tagsAdd: 'tags:add',
+  tagsRemove: 'tags:remove',
+  itemsFavorite: 'items:favorite',
   libraryShowInFolder: 'library:show-in-folder',
   libraryCancel: 'library:cancel',
   libraryRescan: 'library:rescan',
@@ -46,15 +56,31 @@ export interface MimoApi {
     removeFolder(id: number): Promise<LibraryFolder[]>
     stats(): Promise<LibraryStats>
     list(offset: number, limit: number): Promise<MediaSummary[]>
-    timeline(): Promise<TimelineEntry[]>
+    timeline(filter?: LibraryFilter): Promise<TimelineEntry[]>
     item(id: number): Promise<MediaDetail | null>
     /** Opens the file's folder in Explorer with the file selected. */
     showInFolder(id: number): Promise<void>
     cancelScan(): Promise<void>
     rescan(): Promise<void>
+    setFavorite(ids: number[], favorite: boolean): Promise<void>
     /** Subscribe to scan progress. Returns an unsubscribe function. */
     onProgress(cb: (p: ScanProgress) => void): () => void
     /** Fires when items or folders change. Returns an unsubscribe function. */
     onChanged(cb: () => void): () => void
+  }
+  albums: {
+    list(): Promise<Album[]>
+    /** Resolves to the album, or null if the name is invalid. An existing album with that name is reused. */
+    create(name: string): Promise<Album | null>
+    /** Resolves to false if the name is invalid or used by another album. */
+    rename(id: number, name: string): Promise<boolean>
+    delete(id: number): Promise<void>
+    add(albumId: number, ids: number[]): Promise<void>
+    remove(albumId: number, ids: number[]): Promise<void>
+  }
+  tags: {
+    list(): Promise<Tag[]>
+    add(ids: number[], name: string): Promise<Tag | null>
+    remove(ids: number[], tagId: number): Promise<void>
   }
 }
