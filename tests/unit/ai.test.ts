@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { aiReason, hasUsableGpu, parseManifest } from '../../src/shared/ai'
 
@@ -42,5 +43,20 @@ describe('model manifest', () => {
     expect(parseManifest({ id: '..', version: 1, files: [file] })).toBeNull()
     expect(parseManifest({ id: 'm', version: 1, files: [file, file] })).toBeNull()
     expect(parseManifest({ id: 'm', version: 1, files: [{ ...file, url: 'http://127.0.0.1:9/x' }] })).not.toBeNull()
+  })
+})
+
+describe('the models the app downloads (src/main/ai/manifests.json)', () => {
+  const all = JSON.parse(readFileSync('src/main/ai/manifests.json', 'utf8')) as Record<string, unknown>
+  const entries = Object.entries(all).filter(([k]) => !k.startsWith('_')) as [string, { store: string } & Record<string, unknown>][]
+
+  it('are valid manifests, each from Hugging Face at a fixed commit, in its own folder', () => {
+    expect(entries.map(([k]) => k)).toEqual(['clip', 'faces', 'text'])
+    for (const [key, m] of entries) {
+      const parsed = parseManifest(m)
+      expect(parsed, key).not.toBeNull()
+      for (const f of parsed!.files) expect(f.url, f.name).toMatch(/^https:\/\/huggingface\.co\/[\w.-]+\/[\w.-]+\/resolve\/[0-9a-f]{40}\//)
+    }
+    expect(new Set(entries.map(([, m]) => m.store)).size).toBe(entries.length)
   })
 })

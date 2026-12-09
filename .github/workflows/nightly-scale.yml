@@ -2,6 +2,8 @@ name: Nightly scale test
 
 # Imports 50,000 items built from real Unsplash Lite photos on Windows and checks import time,
 # memory, first screen and search speed against scripts/scale/thresholds.json (#9).
+# Then, with AI on (processor only: the runner has no graphics card) and the real models, imports
+# AI_ITEMS different photos and checks indexing time, memory, description search and find similar (#31).
 # A scheduled run that regresses opens (or updates) a `source:telemetry` issue.
 on:
   schedule:
@@ -11,11 +13,15 @@ on:
       items:
         description: Library size
         default: '50000'
+      ai_items:
+        description: AI library size (different photos, at most 1000)
+        default: '1000'
   pull_request:
     paths:
       - .github/workflows/nightly-scale.yml
       - scripts/scale/**
       - tests/scale/**
+      - src/main/ai/manifests.json
 
 permissions:
   contents: read
@@ -28,11 +34,12 @@ concurrency:
 env:
   SOURCE_IMAGES: 1000
   ITEMS: ${{ github.event.inputs.items || '50000' }}
+  AI_ITEMS: ${{ github.event.inputs.ai_items || '1000' }}
 
 jobs:
   scale:
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -53,17 +60,32 @@ jobs:
 
       - name: Build ${{ env.ITEMS }}-item library (hard links)
         run: node scripts/scale/build-library.mjs "${{ runner.temp }}/unsplash" "${{ runner.temp }}/library" ${{ env.ITEMS }}
+      - name: Build ${{ env.AI_ITEMS }}-photo AI library (each photo once)
+        run: node scripts/scale/build-library.mjs "${{ runner.temp }}/unsplash" "${{ runner.temp }}/ai-library" ${{ env.AI_ITEMS }}
+
+      # The real AI models (180 MB), cached by the checksum of the file that pins them.
+      - name: Restore AI models
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/models
+          key: ai-models-${{ hashFiles('src/main/ai/manifests.json') }}
+      - name: Download AI models (cache miss only; every file's SHA-256 checked)
+        run: node scripts/scale/fetch-models.mjs "${{ runner.temp }}/models"
 
       - name: Measure
         env:
           SCALE_LIBRARY: ${{ runner.temp }}/library
           SCALE_RESULTS: scale-results.json
           SCALE_SOURCE_IMAGES: ${{ env.SOURCE_IMAGES }}
+          SCALE_AI_LIBRARY: ${{ runner.temp }}/ai-library
+          SCALE_MODELS: ${{ runner.temp }}/models
+          SCALE_AI_RESULTS: scale-ai-results.json
         run: npx playwright test -c playwright.scale.config.ts
 
       - name: Check thresholds
         id: check
-        run: node scripts/scale/check.mjs scale-results.json scale-report.md
+        if: always()
+        run: node scripts/scale/check.mjs scale-results.json scale-ai-results.json scale-report.md
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -71,6 +93,7 @@ jobs:
           name: scale-results
           path: |
             scale-results.json
+            scale-ai-results.json
             scale-report.md
           retention-days: 30
 

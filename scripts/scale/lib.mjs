@@ -1,6 +1,8 @@
 /**
- * Pure helpers for the nightly scale test (#9). Unit-tested in tests/unit/scale.test.ts.
+ * Helpers for the nightly scale test (#9, #31). Unit-tested in tests/unit/scale.test.ts.
  */
+import { readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 
 /** Reads image URLs from the Unsplash Lite photos TSV (column `photo_image_url`), in file order. */
 export function imageUrls(tsv, count) {
@@ -57,3 +59,41 @@ export function compare(results, thresholds) {
 }
 
 const round = (n) => (Math.abs(n) >= 100 ? Math.round(n) : Math.abs(n) >= 1 ? Math.round(n * 10) / 10 : Math.round(n * 100) / 100)
+
+/** The manifests in src/main/ai/manifests.json, as a list (keys starting with _ are comments). */
+export function manifestsOf(json) {
+  return Object.entries(json).filter(([k]) => !k.startsWith('_')).map(([, m]) => m)
+}
+
+/** What the app writes as ready.json once a model's files are checked (see src/main/ai/models.ts). */
+export function readyRecord(m) {
+  return { version: m.version, sha256: m.files.map((f) => f.sha256) }
+}
+
+/** Whether a model folder is complete, by the same rule as the app (ModelStore.isReady). */
+export function modelReady(folder, m) {
+  try {
+    const r = JSON.parse(readFileSync(join(folder, 'ready.json'), 'utf8'))
+    return r.version === m.version && m.files.every((f, i) => r.sha256[i] === f.sha256 && statSync(join(folder, f.name)).size === f.size)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Where AI is with a library, from the app's AiStatus: each part's done/total, and whether all of it
+ * is finished. Faces and text count only when they are on (a null status is a part that is off).
+ */
+export function aiProgress(status) {
+  const part = (index) => (index ? { done: index.done, total: index.total } : null)
+  const parts = {
+    search: part(status?.index),
+    faces: status?.faces ? part(status?.faceStatus?.index) : undefined,
+    text: part(status?.textStatus?.index)
+  }
+  const finished = (p) => p !== null && p !== undefined && p.total > 0 && p.done >= p.total
+  return {
+    parts,
+    done: !!status?.enabled && finished(parts.search) && (parts.faces === undefined || finished(parts.faces)) && finished(parts.text)
+  }
+}

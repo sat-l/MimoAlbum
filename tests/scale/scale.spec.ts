@@ -1,19 +1,31 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { launchApp, stubFolderPicker } from '../e2e/helpers'
+import { aiProgress } from '../../scripts/scale/lib.mjs'
 
 /**
  * Nightly scale test (#9). Imports SCALE_LIBRARY (built by scripts/scale/build-library.mjs),
  * then measures import time, peak memory, first screen after restart, and search latency.
  * Writes SCALE_RESULTS (JSON) for scripts/scale/check.mjs, which applies the thresholds.
+ *
+ * AI (#31): with AI on, on the processor only (CI has no graphics card), imports SCALE_AI_LIBRARY
+ * (unique photos), using the real models from SCALE_MODELS (scripts/scale/fetch-models.mjs), and
+ * measures indexing time (search, faces, text), peak memory, description search and find similar.
+ * Writes SCALE_AI_RESULTS.
  */
 const LIBRARY = process.env.SCALE_LIBRARY
 const RESULTS = resolve(process.env.SCALE_RESULTS ?? 'scale-results.json')
+const AI_LIBRARY = process.env.SCALE_AI_LIBRARY
+const MODELS = process.env.SCALE_MODELS
+const AI_RESULTS = resolve(process.env.SCALE_AI_RESULTS ?? 'scale-ai-results.json')
+/** Give up on indexing after this long: the job has a time limit too. */
+const AI_MAX_MINUTES = Number(process.env.SCALE_AI_MAX_MINUTES) || 75
 
 type G = {
   mimo: {
+    ai: { status: () => Promise<unknown> }
     library: {
       onProgress: (cb: (p: { phase: string }) => void) => void
       stats: () => Promise<{ photos: number; videos: number }>
@@ -98,6 +110,95 @@ test('scale: import, memory, first screen and search on a large library', async 
       at: new Date().toISOString()
     }
     writeFileSync(RESULTS, JSON.stringify(results, null, 2) + '\n')
+    console.log(JSON.stringify(results, null, 2))
+  } finally {
+    await app?.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('scale: AI indexing, description search and find similar, on the processor', async () => {
+  test.skip(!AI_LIBRARY || !MODELS, 'set SCALE_AI_LIBRARY and SCALE_MODELS (see scripts/scale/fetch-models.mjs)')
+  test.setTimeout((AI_MAX_MINUTES + 15) * 60_000)
+  const items = countFiles(AI_LIBRARY!)
+  const root = mkdtempSync(join(tmpdir(), 'mimo-scale-ai-'))
+  const profile = join(root, 'profile')
+  // The real models, as if downloaded before: the app checks them and doesn't download.
+  for (const store of readdirSync(MODELS!)) cpSync(join(MODELS!, store), join(profile, store), { recursive: true })
+  let app: ElectronApplication | undefined
+  try {
+    // MIMO_TEST_GPU=0 (launchApp): no graphics card, so AI starts off and runs on the processor.
+    app = await launchApp(profile)
+    const win = await app.firstWindow()
+    const status = () => win.evaluate(() => (globalThis as unknown as G).mimo.ai.status()) as Promise<Record<string, unknown>>
+    await win.getByTestId('nav-settings').click()
+    await win.getByTestId('ai-enabled').check()
+    await expect.poll(async () => (await status()).engine, { timeout: 120_000 }).toBe('cpu')
+
+    // Import with AI on: indexing (search, faces, text) runs alongside, as for a new user.
+    await win.getByTestId('nav-library').click()
+    await stubFolderPicker(app, [AI_LIBRARY!])
+    let peakMemoryMB = await memoryMB(app)
+    const t0 = Date.now()
+    const minutes = () => (Date.now() - t0) / 60_000
+    const finished: Record<string, number> = {}
+    await win.getByTestId('import-folder').click()
+    let progress = aiProgress(await status())
+    for (;;) {
+      peakMemoryMB = Math.max(peakMemoryMB, await memoryMB(app))
+      progress = aiProgress(await status())
+      for (const [part, p] of Object.entries(progress.parts)) {
+        if (p && p.total >= items && p.done >= p.total && finished[part] === undefined) finished[part] = minutes()
+      }
+      if (progress.done && Object.values(progress.parts).every((p) => !p || p.total >= items)) break
+      if (minutes() > AI_MAX_MINUTES) throw new Error(`indexing not done after ${AI_MAX_MINUTES} min: ${JSON.stringify(progress.parts)}`)
+      await new Promise((r) => setTimeout(r, 5000))
+    }
+    const aiIndexMinutes = minutes()
+    const final = await status() as { faceStatus?: { index?: { found?: number } }; textStatus?: { index?: { found?: number } } }
+
+    // Description search and find similar, end to end, with every photo indexed.
+    const count = win.getByTestId('library-count')
+    const grid = win.getByTestId('photo-grid')
+    const timed = async (action: () => Promise<unknown>) => {
+      const seq = await count.getAttribute('data-query-seq')
+      await action()
+      await expect(count).not.toHaveAttribute('data-query-seq', seq ?? '', { timeout: 10_000 })
+      await win.waitForTimeout(300) // let a debounced search settle on its final query
+      return Number(await count.getAttribute('data-query-ms'))
+    }
+    const descSearchMs: number[] = []
+    for (const text of ['a dog on the beach', 'snowy mountains at sunset', 'city street at night', 'a plate of food', 'people laughing']) {
+      descSearchMs.push(await timed(() => win.getByTestId('search-input').fill(text)))
+      await expect(grid).toHaveAttribute('data-ranked', 'true') // searched by meaning, not by words
+    }
+    await timed(() => win.getByTestId('filter-clear').click())
+    const similarMs: number[] = []
+    for (const i of [0, 5, 11]) { // on the first screen (the grid only draws what is visible)
+      await win.getByTestId('grid-tile').nth(i).click({ button: 'right' })
+      similarMs.push(await timed(() => win.getByTestId('tile-find-similar').click()))
+      await expect(win.getByTestId('similar-chip')).toBeVisible()
+      await timed(() => win.getByTestId('similar-clear').click())
+    }
+
+    const results = {
+      aiItems: items,
+      aiPlatform: `${process.platform}-${process.arch}`,
+      aiIndexMinutes,
+      aiSearchIndexMinutes: finished.search ?? null,
+      aiFacesMinutes: finished.faces ?? null,
+      aiTextMinutes: finished.text ?? null,
+      aiItemsPerMinute: items / aiIndexMinutes,
+      aiPeakMemoryMB: peakMemoryMB,
+      facesFound: final.faceStatus?.index?.found ?? null,
+      photosWithText: final.textStatus?.index?.found ?? null,
+      descSearchMs,
+      descSearchMsMax: Math.max(...descSearchMs),
+      similarMs,
+      similarMsMax: Math.max(...similarMs),
+      at: new Date().toISOString()
+    }
+    writeFileSync(AI_RESULTS, JSON.stringify(results, null, 2) + '\n')
     console.log(JSON.stringify(results, null, 2))
   } finally {
     await app?.close()

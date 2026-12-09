@@ -1,0 +1,63 @@
+{
+  "_comment": "The exact model files the app downloads (pinned URLs + SHA-256). Read by manifest.ts and by CI (scripts/scale/fetch-models.mjs). `store`: the folder under the app's user data.",
+  "clip": {
+    "store": "models",
+    "id": "clip-vit-b32-q8",
+    "version": 1,
+    "credit": "CLIP ViT-B/32 by OpenAI (MIT licence), converted to ONNX by Xenova",
+    "files": [
+      {
+        "name": "vision.onnx",
+        "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/vision_model_quantized.onnx",
+        "sha256": "583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299",
+        "size": 89117001
+      },
+      {
+        "name": "text.onnx",
+        "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/text_model_quantized.onnx",
+        "sha256": "73baab855d406190da9faa498cfedf65f15cf309f4cc7385b7b032e6d08e5c3a",
+        "size": 64504507
+      }
+    ]
+  },
+  "faces": {
+    "store": "face-models",
+    "id": "faces-yunet-sface",
+    "version": 1,
+    "credit": "YuNet (MIT licence) and SFace (Apache 2.0 licence) face models from the OpenCV Zoo",
+    "files": [
+      {
+        "name": "detector.onnx",
+        "url": "https://huggingface.co/opencv/face_detection_yunet/resolve/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/face_detection_yunet_2023mar.onnx",
+        "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+        "size": 232589
+      },
+      {
+        "name": "recognizer.onnx",
+        "url": "https://huggingface.co/opencv/face_recognition_sface/resolve/3d7082438a6e4551e840c9b2bb60b71e8da4b524/face_recognition_sface_2021dec_int8.onnx",
+        "sha256": "2b0e941e6f16cc048c20aee0c8e31f569118f65d702914540f7bfdc14048d78a",
+        "size": 9896933
+      }
+    ]
+  },
+  "text": {
+    "store": "text-models",
+    "id": "text-ppocrv5-latin",
+    "version": 1,
+    "credit": "PP-OCRv5 text detection and Latin recognition models from PaddleOCR (Apache 2.0 licence)",
+    "files": [
+      {
+        "name": "textdet.onnx",
+        "url": "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx",
+        "sha256": "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d",
+        "size": 4826518
+      },
+      {
+        "name": "textrec.onnx",
+        "url": "https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx/resolve/89d3a50e2c27e2e7cceeab0e944c25c807d5db4f/inference.onnx",
+        "sha256": "7888113072263cb471b93f66dd5e2ad70548dc526fa1ace760d0d973dd121498",
+        "size": 8042023
+      }
+    ]
+  }
+}
