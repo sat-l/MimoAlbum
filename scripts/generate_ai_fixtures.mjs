@@ -3,8 +3,9 @@
 // They let tests run the whole AI path in milliseconds without downloading the real model.
 // ONNX files are protobuf; this encodes the few message types needed by hand. Deterministic.
 //   node scripts/generate_ai_fixtures.mjs
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { LETTER_COLORS } from './text-letters.mjs'
 
 const DIM = 8
 const out = join(import.meta.dirname, '..', 'tests', 'fixtures', 'ai')
@@ -139,9 +140,60 @@ const recognizer = model(
   valueInfo(12, 'fc1', FLOAT, [1, 128])
 )
 
+// ---- text models -----------------------------------------------------------------------
+// Stand-ins for PP-OCRv5's detector and recognizer, same inputs and outputs. The test "text"
+// (tests/fixtures/text, scripts/generate_text_fixtures.mjs) is words written as rows of coloured
+// blocks, one colour per letter (scripts/text-letters.mjs), on pale photos.
+// Detector: a pixel is text if it is strongly coloured, i.e. its lowest channel is dark (input is
+// BGR, normalised like ImageNet: dark is below 0, pale above 1); grown by 9 px so a word's blocks
+// make one line, at 640 px and when the photo is scaled up.
+const textdet = model(
+  'textdet',
+  node('ReduceMin', ['x'], ['lowest'], attrInts('axes', [1]), attrInt('keepdims', 1)),
+  node('Mul', ['lowest', 'minus4'], ['logit']),
+  node('Sigmoid', ['logit'], ['dots']),
+  node('MaxPool', ['dots'], ['fetch_name_0'], attrInts('kernel_shape', [19, 19]), attrInts('strides', [1, 1]), attrInts('pads', [9, 9, 9, 9])),
+  floats('minus4', [], [-4]),
+  valueInfo(11, 'x', FLOAT, [1, 3, 'height', 'width']),
+  valueInfo(12, 'fetch_name_0', FLOAT, [1, 1, 'height', 'width'])
+)
+// Recognizer: one step per 8 px column strip: the average colour (BGR in -1..1) of its middle 8 rows,
+// where the blocks are (the line's box has room above and below). A letter's score is
+// 4 x (2 x its colour - 1) . colour: 12 for its own colour, at most 4 for any other; "blank" (class 0)
+// scores 6 everywhere, so pale strips and strips across two blocks are blanks. Other classes never win.
+const CHARS = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'src', 'main', 'ai', 'ocr-latin-chars.json'), 'utf8'))
+const CLASSES = CHARS.length + 2
+const recW = new Array(3 * CLASSES).fill(0)
+const recB = new Array(CLASSES).fill(-40)
+recB[0] = 6
+for (const [letter, rgb] of Object.entries(LETTER_COLORS)) {
+  const k = CHARS.indexOf(letter) + 1
+  const bgr = [...rgb].reverse()
+  bgr.forEach((v, ch) => { recW[ch * CLASSES + k] = 4 * (2 * (v / 255) - 1) })
+  recB[k] = 0
+}
+const textrec = model(
+  'textrec',
+  node('Slice', ['x', 'mid_start', 'mid_end', 'axis2'], ['middle']),
+  node('AveragePool', ['middle'], ['strips'], attrInts('kernel_shape', [8, 8]), attrInts('strides', [8, 8])),
+  node('Reshape', ['strips', 'flat3'], ['planes']),
+  node('Transpose', ['planes'], ['steps'], attrInts('perm', [0, 2, 1])),
+  node('MatMul', ['steps', 'w'], ['scores']),
+  node('Add', ['scores', 'b'], ['logits']),
+  node('Softmax', ['logits'], ['fetch_name_0'], attrInt('axis', 2)),
+  int64s('mid_start', [1], [20]), int64s('mid_end', [1], [28]), int64s('axis2', [1], [2]),
+  int64s('flat3', [3], [1, 3, -1]),
+  floats('w', [3, CLASSES], recW),
+  floats('b', [CLASSES], recB),
+  valueInfo(11, 'x', FLOAT, [1, 3, 48, 'width']),
+  valueInfo(12, 'fetch_name_0', FLOAT, [1, 'steps', CLASSES])
+)
+
 mkdirSync(out, { recursive: true })
 writeFileSync(join(out, 'vision.onnx'), vision)
 writeFileSync(join(out, 'text.onnx'), text)
 writeFileSync(join(out, 'detector.onnx'), detector)
 writeFileSync(join(out, 'recognizer.onnx'), recognizer)
-console.log(`wrote ${vision.length + text.length + detector.length + recognizer.length} bytes to ${out}`)
+writeFileSync(join(out, 'textdet.onnx'), textdet)
+writeFileSync(join(out, 'textrec.onnx'), textrec)
+console.log(`wrote ${[vision, text, detector, recognizer, textdet, textrec].reduce((n, b) => n + b.length, 0)} bytes to ${out}`)

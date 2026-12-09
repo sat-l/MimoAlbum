@@ -44,16 +44,19 @@ export interface AiStatus {
   /** The face recognition switch (only has an effect while AI is on). */
   faces: boolean
   /** The face models and face indexing, while AI and faces are on (null otherwise). */
-  faceStatus: FaceStatus | null
+  faceStatus: AddOnStatus | null
+  /** The text-reading models and reading text in photos, while AI is on (null otherwise). */
+  textStatus: AddOnStatus | null
 }
 
-export interface FaceStatus {
-  /** The face models' download, like the main model's. */
+/** An add-on's models (faces, text in photos) and its background work. */
+export interface AddOnStatus {
+  /** The models' download, like the main model's. */
   state: ModelState
   received: number
   total: number
   error?: string
-  /** True once the face models are running in the AI process. */
+  /** True once the models are running in the AI process. */
   loaded: boolean
   index: IndexStatus | null
 }

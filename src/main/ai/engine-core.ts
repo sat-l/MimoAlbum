@@ -3,6 +3,8 @@ import { ClipTokenizer } from '@shared/clip-tokenizer'
 import { DETECT_LENGTH, FACE_LENGTH } from '@shared/faces'
 import { Clip, TENSOR_LENGTH } from './clip'
 import { FaceModels } from './face-models'
+import { TextModels } from './text-models'
+import { DET_MAX, MAX_LINES, REC_HEIGHT, REC_MAX_WIDTH } from '@shared/ocr'
 
 /** Messages to the AI process. Everything arriving here is checked before use. */
 export type EngineRequest =
@@ -16,6 +18,12 @@ export type EngineRequest =
   | { id: number; op: 'detect'; tensor: Float32Array }
   /** Aligned faces (shared/faces alignFace). */
   | { id: number; op: 'faceEmbed'; faces: Float32Array[] }
+  /** Text models (textdet.onnx, textrec.onnx), loaded after CLIP. */
+  | { id: number; op: 'loadText'; dir: string; gpu: boolean }
+  /** A text detector input (shared/ocr detectorInput) and its size. */
+  | { id: number; op: 'textDetect'; tensor: Float32Array; width: number; height: number }
+  /** Lines to read (shared/ocr recognizerInput). */
+  | { id: number; op: 'textRead'; lines: { tensor: Float32Array; width: number }[] }
 
 export type EngineReply =
   | { id: number; ok: true; result: unknown }
@@ -31,6 +39,12 @@ const validTensor = tensorOf(TENSOR_LENGTH)
 const validFace = tensorOf(FACE_LENGTH)
 const validDetectInput = tensorOf(DETECT_LENGTH)
 const MAX_TEXT = 1000
+const detSide = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 32 && (v as number) <= DET_MAX && (v as number) % 32 === 0
+const validLine = (v: unknown) => {
+  if (!isRecord(v)) return false
+  const w = v.width
+  return Number.isInteger(w) && (w as number) >= 8 && (w as number) <= REC_MAX_WIDTH && (w as number) % 8 === 0 && tensorOf(3 * REC_HEIGHT * (w as number))(v.tensor)
+}
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
 
@@ -41,6 +55,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 export class EngineCore {
   private clip: Clip | null = null
   private faces: FaceModels | null = null
+  private text: TextModels | null = null
   kind: EngineKind | null = null
 
   async handle(req: unknown): Promise<EngineReply> {
@@ -72,6 +87,21 @@ export class EngineCore {
       if (!Array.isArray(faces) || faces.length > MAX_BATCH || !faces.every(validFace)) throw new Error('bad request')
       return this.faces.embed(faces as Float32Array[])
     }
+    if (req.op === 'loadText') {
+      if (typeof req.dir !== 'string' || req.dir.length > MAX_PATH || typeof req.gpu !== 'boolean') throw new Error('bad request')
+      return this.loadText(req.dir, req.gpu)
+    }
+    if (req.op === 'textDetect' || req.op === 'textRead') {
+      if (!this.text) throw new Error('the text models are not loaded')
+      if (req.op === 'textDetect') {
+        const { width, height } = req
+        if (!detSide(width) || !detSide(height) || !tensorOf(3 * width * height)(req.tensor)) throw new Error('bad request')
+        return this.text.detect(req.tensor as Float32Array, width, height)
+      }
+      const lines = req.lines
+      if (!Array.isArray(lines) || lines.length > MAX_LINES || !lines.every(validLine)) throw new Error('bad request')
+      return this.text.read(lines as { tensor: Float32Array; width: number }[])
+    }
     if (!this.clip) throw new Error('the AI model is not loaded')
     if (req.op === 'images') {
       const tensors = req.tensors
@@ -83,6 +113,30 @@ export class EngineCore {
       return this.clip.embedText(req.text)
     }
     throw new Error('bad request')
+  }
+
+  /** Loads the text models, on the graphics card when CLIP got it. */
+  private async loadText(dir: string, gpu: boolean): Promise<EngineKind> {
+    const ort = await import('onnxruntime-node')
+    const open = async (kind: EngineKind) => {
+      // Errors only: the PaddleOCR conversions log a warning for every unused weight.
+      const options = { executionProviders: kind === 'gpu' ? ['dml', 'cpu'] : ['cpu'], logSeverityLevel: 3 as const }
+      const models = new TextModels({
+        detector: await ort.InferenceSession.create(join(dir, 'textdet.onnx'), options),
+        recognizer: await ort.InferenceSession.create(join(dir, 'textrec.onnx'), options)
+      }, ort)
+      await models.read([{ tensor: new Float32Array(3 * REC_HEIGHT * 16), width: 16 }]) // fails now rather than on the first photo
+      return models
+    }
+    const wantGpu = gpu && this.kind === 'gpu'
+    try {
+      this.text = await open(wantGpu ? 'gpu' : 'cpu')
+      return wantGpu ? 'gpu' : 'cpu'
+    } catch (e) {
+      if (!wantGpu) throw e
+      this.text = await open('cpu')
+      return 'cpu'
+    }
   }
 
   /** Loads the face models, on the graphics card when CLIP got it. */

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell, utilityProcess } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol, shell, utilityProcess } from 'electron'
 import { join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import log from 'electron-log/main'
@@ -23,7 +23,8 @@ import { Indexer } from './ai/indexer'
 import { faceCrop } from './thumbs/face-crop'
 import { SemanticIndex } from './ai/semantic-index'
 import { ModelStore } from './ai/models'
-import { activeFaceManifest, activeManifest } from './ai/manifest'
+import { activeFaceManifest, activeManifest, activeTextManifest } from './ai/manifest'
+import { TextIndexer } from './ai/text-indexer'
 import { FaceIndexer } from './ai/face-indexer'
 import { FACE_IMAGE_SIZE } from '@shared/faces'
 
@@ -181,6 +182,26 @@ if (faceModels && faceIndexer) {
   library.on('changed', () => faceIndexer.wake())
 }
 
+// Text in photos: read from the same 1280 px rendering (kept in memory only), with its own models.
+const textManifest = activeTextManifest()
+const textModels = textManifest
+  ? new ModelStore(join(app.getPath('userData'), 'text-models'), textManifest, { fetch: (url, init) => net.fetch(String(url), init) })
+  : null
+const textIndexer = textModels && textManifest
+  ? new TextIndexer({
+    db: library.db,
+    model: `${textManifest.id}@${textManifest.version}`,
+    image: (src) => thumbnailer.rawImage(src, FACE_IMAGE_SIZE),
+    read: (img) => ai.readText(img),
+    ready: () => ai.textReady,
+    log
+  })
+  : null
+if (textModels && textIndexer) {
+  ai.setTextSupport({ models: textModels, indexer: textIndexer, clear: () => library.db.clearText() })
+  library.on('changed', () => textIndexer.wake())
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1280,
@@ -227,7 +248,13 @@ ipcMain.handle(IPC.aiSetFaces, (_e, on: unknown) => {
   if (typeof on === 'boolean') ai.setFaces(on)
   return ai.status()
 })
-ipcMain.handle(IPC.aiDiskUsage, (): AiDiskUsage => ({ model: aiModels.diskBytes() + (faceModels?.diskBytes() ?? 0), data: library.db.aiDataBytes() }))
+ipcMain.handle(IPC.aiDiskUsage, (): AiDiskUsage => ({
+  model: aiModels.diskBytes() + (faceModels?.diskBytes() ?? 0) + (textModels?.diskBytes() ?? 0),
+  data: library.db.aiDataBytes()
+}))
+ipcMain.handle(IPC.copyText, (_e, text: unknown) => {
+  if (typeof text === 'string' && text.length <= 100_000) clipboard.writeText(text)
+})
 ipcMain.handle(IPC.aiClearData, (_e, withModel: unknown) => {
   if (typeof withModel === 'boolean') ai.clearData(withModel)
   return ai.status()
@@ -250,6 +277,7 @@ ipcMain.handle(IPC.peopleMove, (_e, personId: unknown, ids: unknown, name: unkno
 ipcMain.on(IPC.aiActivity, () => {
   indexer?.activity()
   faceIndexer?.activity()
+  textIndexer?.activity()
 })
 ipcMain.handle(IPC.getAppInfo, (): AppInfo => ({
   name: app.getName(),

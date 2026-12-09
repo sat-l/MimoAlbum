@@ -11,6 +11,7 @@ const api: MimoApi = {
   getSettings: () => ipcRenderer.invoke(IPC.getSettings),
   updateSettings: (patch) => ipcRenderer.invoke(IPC.updateSettings, patch),
   getAppInfo: () => ipcRenderer.invoke(IPC.getAppInfo),
+  copyText: (text) => ipcRenderer.invoke(IPC.copyText, text),
   track: (name, props) => ipcRenderer.send(IPC.trackEvent, name, props),
   library: {
     folders: () => ipcRenderer.invoke(IPC.libraryFolders),

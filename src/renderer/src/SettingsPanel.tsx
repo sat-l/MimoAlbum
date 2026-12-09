@@ -70,6 +70,8 @@ export function SettingsPanel({ lib }: { lib: LibraryState }) {
         Photo search uses CLIP ViT-B/32 by OpenAI (MIT licence), converted to ONNX by Xenova, and runs on this computer.
         <br />
         Face recognition uses YuNet (MIT licence) and SFace (Apache 2.0 licence) from the OpenCV Zoo, and runs on this computer.
+        <br />
+        Text in photos is read with PP-OCRv5 models from PaddleOCR (Apache 2.0 licence), on this computer.
       </p>
     </section>
   )
