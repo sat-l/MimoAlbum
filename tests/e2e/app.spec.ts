@@ -4,6 +4,7 @@ import pkg from '../../package.json'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launchApp } from './helpers'
+import { isPrerelease } from '../../src/shared/updates'
 
 let app: ElectronApplication
 let userData: string
@@ -35,7 +36,8 @@ test('privacy settings default to off and persist across restarts', async () => 
   await expect(win.getByTestId('opt-crash')).not.toBeChecked()
 
   await win.getByTestId('opt-usage').check()
-  await expect(win.getByTestId('update-channel-note')).toHaveCount(0) // a stable version: the setting decides
+  // Beta builds always look for betas and say so; on a stable version the setting decides. CI runs both.
+  await expect(win.getByTestId('update-channel-note')).toHaveCount(isPrerelease(pkg.version) ? 1 : 0)
   await win.getByTestId('update-channel').selectOption('beta')
   await expect(win.getByTestId('update-channel')).toHaveValue('beta')
 

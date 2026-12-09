@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const read = (p: string) => readFileSync(join(__dirname, '../..', p), 'utf8')
+const ci = read('.github/workflows/ci.yml')
+const release = read('.github/workflows/release.yml')
+const shared = read('.github/actions/test-as-released/action.yml')
+const SHARED = 'uses: ./.github/actions/test-as-released'
+
+// Guards for #45: a release must never meet a test CI hasn't run, and a failed run must be retryable.
+describe('release workflow', () => {
+  it('runs the same tests as CI, which runs them as a beta like a release', () => {
+    expect(release).toContain(SHARED)
+    const windows = ci.slice(ci.indexOf('\n  windows:'))
+    expect(windows).toContain(SHARED)
+    expect(windows).toMatch(/version: \d+\.\d+\.\d+-beta\.\d+/)
+    // Tests live only in the shared action, so the two can't drift apart.
+    for (const wf of [release, windows]) expect(wf).not.toMatch(/playwright test|npm test/)
+    expect(shared).toMatch(/npm test/)
+    expect(shared).toMatch(/playwright test/)
+  })
+
+  it('creates no tag before publishing, so a failed run can be retried with the same version', () => {
+    expect(release).not.toMatch(/git tag|git push/)
+    expect(release).not.toContain('--verify-tag')
+    const draft = release.indexOf('gh release create')
+    const tests = release.indexOf(SHARED)
+    expect(tests).toBeGreaterThan(0)
+    expect(draft).toBeGreaterThan(tests)
+    expect(release).toMatch(/select\(\.draft\)[\s\S]*DELETE/) // clears an earlier try's draft
+    expect(release).toContain('--draft=false')
+  })
+})

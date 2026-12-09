@@ -2,7 +2,8 @@ name: Release
 
 # Two ways to release:
 #   1. Actions -> Release -> "Run workflow" on main, type a version (e.g. 0.1.0-beta.1).
-#      The workflow creates the tag itself.
+#      The tag is created only when the release is published, so if a run fails, just run the
+#      same version again. Tests are the same as CI's Windows job (.github/actions/test-as-released).
 #   2. Push a tag: v0.1.0-beta.1.
 # A version with a "-" (0.1.0-beta.1) is a pre-release for beta users; without (0.1.0) it is a
 # stable release and waits for approval on the "production" environment.
@@ -50,7 +51,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Create the tag (button releases only)
+      - name: Check the version is new
         if: github.event_name == 'workflow_dispatch'
         shell: bash
         env:
@@ -59,22 +60,14 @@ jobs:
           if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
             echo "::error::$TAG already exists. Pick a new version."; exit 1
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG" -m "MimoAlbum $TAG"
-          git push origin "$TAG"
 
-      - uses: actions/setup-node@v4
+      # The same checks CI runs on every PR (Windows job), with this version stamped in.
+      - uses: ./.github/actions/test-as-released
         with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Set version
-        shell: bash
-        run: npm version "${{ steps.version.outputs.version }}" --no-git-tag-version --allow-same-version
-      - run: npm test
-      - run: npm run build
-      - run: npx playwright test --trace off
+          version: ${{ steps.version.outputs.version }}
+
+      # No tag exists until the publish step below: a run that fails before then leaves at most a
+      # draft (deleted here on the next try), so the same version can simply be run again.
       # One draft release first: electron-builder uploads its files in parallel, and without an
       # existing release each upload created its own (v0.1.0-beta.1 ended up split across two).
       - name: Create a draft release
@@ -84,8 +77,15 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | select(.draft) | .id"); do
+            echo "Deleting the draft left by an earlier try ($id)"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::$TAG is already released."; exit 1
+          fi
           PRE=$([[ "$VERSION" == *-* ]] && echo --prerelease || true)
-          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --draft $PRE \
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" $PRE \
             --title "MimoAlbum $TAG" --generate-notes
       - name: Build installer and upload it to the draft
         shell: bash
@@ -105,6 +105,7 @@ jobs:
           done
           COUNT=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.tag_name == \"$TAG\")] | length")
           [[ "$COUNT" == "1" ]] || { echo "::error::expected 1 release for $TAG, found $COUNT"; exit 1; }
+          # Publishing creates the tag, at the commit this run tested.
           gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false
 
   smoke-test:

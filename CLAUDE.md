@@ -58,7 +58,9 @@ edited videos. There is **no backend in v0.x**: user media never leaves the mach
 3. The owner approves by setting `status:ready`. **Only build issues labeled `status:ready`.**
 4. Development: `status:in-progress` -> PR -> CI green -> `status:in-review`.
 5. The owner merges. Releases: the owner runs Actions → Release → Run workflow with `X.Y.Z-beta.N`
-   (beta) or `X.Y.Z` (stable, needs approval). Claude sessions can't create tags.
+   (beta) or `X.Y.Z` (stable, needs approval). Claude sessions can't create tags. The tag appears only
+   when the release publishes, so a failed run can be re-run with the same version. Release tests =
+   CI's Windows job (`.github/actions/test-as-released`, run as a beta); keep it that way.
 6. After a release: smoke test runs in CI; feedback and telemetry become new issues
    (`source:telemetry` / `source:feedback`).
 
