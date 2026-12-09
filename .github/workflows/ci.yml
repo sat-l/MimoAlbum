@@ -40,14 +40,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # Same steps as the release, as a beta (Linux above tests the stable version), so a release
+      # never meets a test that CI hasn't already run.
+      - uses: ./.github/actions/test-as-released
         with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm test
-      - run: npm run build
-      - run: npx playwright test --trace off
+          version: 0.0.1-beta.0
       - name: Package Windows installer
         run: npx electron-builder --win --publish never
       - uses: actions/upload-artifact@v4

@@ -1,0 +1,26 @@
+name: Test as released
+description: >
+  The checks every Windows build runs, with the version set the way a release sets it.
+  CI (on every PR) and the release use this same action, so a release never runs tests CI hasn't.
+inputs:
+  version:
+    description: Version to stamp into package.json before testing, e.g. 0.2.0-beta.1
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+    - run: npm ci
+      shell: bash
+    - name: Set version
+      shell: bash
+      run: npm version "${{ inputs.version }}" --no-git-tag-version --allow-same-version
+    - run: npm test
+      shell: bash
+    - run: npm run build
+      shell: bash
+    - run: npx playwright test --trace off
+      shell: bash
