@@ -95,7 +95,7 @@ jobs:
             scale-results.json
             scale-ai-results.json
             scale-report.md
-          retention-days: 30
+          retention-days: 14
 
       - name: Open or update a regression issue
         if: failure() && github.event_name == 'schedule'

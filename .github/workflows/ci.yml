@@ -33,7 +33,7 @@ jobs:
         with:
           name: e2e-report-linux
           path: playwright-report/
-          retention-days: 7
+          retention-days: 3
 
   windows:
     name: Build + test + package (Windows)
@@ -64,4 +64,4 @@ jobs:
         with:
           name: e2e-report-windows
           path: playwright-report/
-          retention-days: 7
+          retention-days: 3
