@@ -92,6 +92,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx electron-builder --win --publish always
+      - name: Test the packaged app (AI and HEIC workers run from app.asar.unpacked)
+        shell: bash
+        env:
+          MIMO_PACKAGED_APP: release/win-unpacked/MimoAlbum.exe
+        run: npx playwright test -c playwright.packaged.config.ts --trace off
       - name: Check the draft has every file, then publish it
         shell: bash
         env:
