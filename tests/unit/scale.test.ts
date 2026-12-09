@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
-// @ts-expect-error plain JS helpers for the nightly workflow
-import { compare, imageUrls, planLibrary, sizedUrl } from '../../scripts/scale/lib.mjs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { aiProgress, compare, imageUrls, manifestsOf, modelReady, planLibrary, readyRecord, sizedUrl } from '../../scripts/scale/lib.mjs'
+import { spawnSync } from 'node:child_process'
 
 describe('nightly scale helpers', () => {
   it('reads image URLs from the Unsplash Lite TSV by column name', () => {
@@ -36,5 +39,54 @@ describe('nightly scale helpers', () => {
     expect(table).toContain('| A | 9.9 ms | 10 ms | ✅ |')
     expect(table).toContain('| B | 6 MB | 5 MB | ❌ |')
     expect(table).toContain('| C | missing | 1 min | ❌ |')
+  })
+
+  it('knows when AI has finished with a library: search index, faces (if on) and text', () => {
+    const status = (o: Record<string, unknown> = {}) => ({
+      enabled: true, faces: true,
+      index: { done: 10, total: 10 },
+      faceStatus: { index: { done: 10, total: 10 } },
+      textStatus: { index: { done: 10, total: 10 } },
+      ...o
+    })
+    expect(aiProgress(status()).done).toBe(true)
+    expect(aiProgress(status({ textStatus: { index: { done: 9, total: 10 } } })).done).toBe(false)
+    expect(aiProgress(status({ faceStatus: null })).done).toBe(false) // faces on but not started
+    expect(aiProgress(status({ faces: false, faceStatus: null })).done).toBe(true) // faces off: not waited for
+    expect(aiProgress(status({ index: { done: 0, total: 0 } })).done).toBe(false) // nothing imported yet
+    expect(aiProgress(status({ enabled: false })).done).toBe(false)
+    expect(aiProgress(null).done).toBe(false)
+    expect(aiProgress(status()).parts).toEqual({ search: { done: 10, total: 10 }, faces: { done: 10, total: 10 }, text: { done: 10, total: 10 } })
+  })
+
+  it("checks cached models by the app's own rule (ready.json, sizes)", () => {
+    const [clip] = manifestsOf(JSON.parse(readFileSync('src/main/ai/manifests.json', 'utf8')))
+    expect(clip.store).toBe('models')
+    const dir = mkdtempSync(join(tmpdir(), 'mimo-models-'))
+    const m = { ...clip, files: [{ ...clip.files[0], size: 3 }] }
+    expect(modelReady(dir, m)).toBe(false)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, m.files[0].name), 'abc')
+    expect(modelReady(dir, m)).toBe(false) // checked files are recorded in ready.json
+    writeFileSync(join(dir, 'ready.json'), JSON.stringify(readyRecord(m)))
+    expect(modelReady(dir, m)).toBe(true)
+    writeFileSync(join(dir, m.files[0].name), 'abcd')
+    expect(modelReady(dir, m)).toBe(false) // size changed
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('reports import and AI results together, and fails on what is missing', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mimo-check-'))
+    const main = { items: 50000, importMinutes: 9, peakMemoryMB: 600, firstRenderMs: 400, searchMsMax: 70 }
+    const ai = { aiItems: 1000, aiIndexMinutes: 20, aiPeakMemoryMB: 1200, descSearchMsMax: 120, similarMsMax: 40, aiItemsPerMinute: 50 }
+    writeFileSync(join(dir, 'a.json'), JSON.stringify(main))
+    writeFileSync(join(dir, 'b.json'), JSON.stringify(ai))
+    const run = (...files: string[]) => spawnSync(process.execPath, ['scripts/scale/check.mjs', ...files.map((f) => join(dir, f)), join(dir, 'r.md')], { encoding: 'utf8' })
+    expect(run('a.json', 'b.json').status).toBe(0)
+    expect(readFileSync(join(dir, 'r.md'), 'utf8')).toContain('50 photos/min')
+    const onlyImport = run('a.json', 'missing.json')
+    expect(onlyImport.status).toBe(1)
+    expect(readFileSync(join(dir, 'r.md'), 'utf8')).toContain('| Slowest search by description (end to end) | missing | 300 ms | ❌ |')
+    rmSync(dir, { recursive: true, force: true })
   })
 })

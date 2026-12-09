@@ -2,5 +2,9 @@
   "importMinutes": { "label": "Import all items (metadata + index)", "max": 30, "unit": "min" },
   "peakMemoryMB": { "label": "Peak memory during import (all app processes)", "max": 2048, "unit": "MB" },
   "firstRenderMs": { "label": "First screen after restart", "max": 1000, "unit": "ms" },
-  "searchMsMax": { "label": "Slowest search/filter (end to end)", "max": 100, "unit": "ms" }
+  "searchMsMax": { "label": "Slowest search/filter (end to end)", "max": 100, "unit": "ms" },
+  "aiIndexMinutes": { "label": "AI on, processor only: import and index the AI library (search, faces, text)", "max": 60, "unit": "min" },
+  "aiPeakMemoryMB": { "label": "Peak memory while AI indexes (all app processes)", "max": 2048, "unit": "MB" },
+  "descSearchMsMax": { "label": "Slowest search by description (end to end)", "max": 300, "unit": "ms" },
+  "similarMsMax": { "label": "Slowest find similar (end to end)", "max": 300, "unit": "ms" }
 }

@@ -34,7 +34,10 @@ edited videos. There is **no backend in v0.x**: user media never leaves the mach
 - Nightly scale test (`.github/workflows/nightly-scale.yml`, Windows): 50,000 items from cached Unsplash
   Lite photos (never commit them); limits in `scripts/scale/thresholds.json`; a regression opens a
   `source:telemetry` issue. Local dry run: `node scripts/scale/build-library.mjs <jpgDir> <out> 3000`,
-  then `SCALE_LIBRARY=<out> npx playwright test -c playwright.scale.config.ts`.
+  then `SCALE_LIBRARY=<out> npx playwright test -c playwright.scale.config.ts`. The AI part (#31: indexing,
+  memory, description search, find similar; processor only) also needs the real models:
+  `node scripts/scale/fetch-models.mjs <models>`, then add `SCALE_AI_LIBRARY=<a few hundred photos> SCALE_MODELS=<models>`.
+  Model URLs and SHA-256 live in `src/main/ai/manifests.json` (CI caches the models by its checksum).
 
 ## Rules
 - Security: keep `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`. Validate every
