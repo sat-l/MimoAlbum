@@ -12,7 +12,9 @@ const files: Record<string, Buffer> = {
   'vision.onnx': readFileSync(resolve('tests/fixtures/ai/vision.onnx')),
   'text.onnx': readFileSync(resolve('tests/fixtures/ai/text.onnx')),
   'detector.onnx': readFileSync(resolve('tests/fixtures/ai/detector.onnx')),
-  'recognizer.onnx': readFileSync(resolve('tests/fixtures/ai/recognizer.onnx'))
+  'recognizer.onnx': readFileSync(resolve('tests/fixtures/ai/recognizer.onnx')),
+  'textdet.onnx': readFileSync(resolve('tests/fixtures/ai/textdet.onnx')),
+  'textrec.onnx': readFileSync(resolve('tests/fixtures/ai/textrec.onnx'))
 }
 let server: Server
 let root: string
@@ -63,16 +65,18 @@ function manifest(damaged = false): string {
   return file
 }
 
-/** A manifest for the stand-in face models. */
-function faceManifest(): string {
-  const file = join(root, 'face-manifest.json')
+/** A manifest for stand-in add-on models (faces, text). */
+function addOnManifest(id: string, names: string[]): string {
+  const file = join(root, `${id}-manifest.json`)
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const entries = ['detector.onnx', 'recognizer.onnx'].map((name) => ({
+  const entries = names.map((name) => ({
     name, url: `${base}/${name}`, size: files[name].length, sha256: createHash('sha256').update(files[name]).digest('hex')
   }))
-  writeFileSync(file, JSON.stringify({ id: 'test-faces', version: 1, credit: 'test', files: entries }))
+  writeFileSync(file, JSON.stringify({ id, version: 1, credit: 'test', files: entries }))
   return file
 }
+const faceManifest = () => addOnManifest('test-faces', ['detector.onnx', 'recognizer.onnx'])
+const textManifest = () => addOnManifest('test-text', ['textdet.onnx', 'textrec.onnx'])
 
 async function openSettings(env: Record<string, string>) {
   app = await launchApp(join(root, 'profile'), env)
@@ -463,4 +467,39 @@ test('names, merges, splits and fixes people, and finds them in search', async (
   win = await app.firstWindow()
   await win.getByTestId('nav-people').click()
   await expect(win.getByTestId('person-card').filter({ hasText: 'Mom' })).toHaveAttribute('data-photos', '3')
+})
+
+test('reads text in photos: search finds it, Info shows it and copies it', async () => {
+  test.setTimeout(120_000)
+  const photos = join(root, 'photos')
+  cpSync(resolve('tests/fixtures/text'), photos, { recursive: true })
+  app = await launchApp(join(root, 'profile'), { MIMO_TEST_GPU: '1', MIMO_TEST_AI_MANIFEST: manifest(), MIMO_TEST_TEXT_MANIFEST: textManifest() })
+  win = await app.firstWindow()
+  await stubFolderPicker(app, [photos])
+  await win.getByTestId('import-folder').click()
+  await expect(win.getByTestId('photo-grid')).toHaveAttribute('data-items', '4')
+
+  // 4 generated photos, 3 with "text" (see tests/fixtures/text/expected.json).
+  await win.getByTestId('nav-settings').click()
+  const status = win.getByTestId('ai-text-status')
+  await expect(status).toHaveAttribute('data-done', '4', { timeout: 60_000 })
+  await expect(status).toHaveAttribute('data-found', '3')
+  await expect(status).toContainText('All 4 photos read for text: text in 3')
+
+  // Search: by the text in a photo, with the usual search.
+  await win.getByTestId('nav-library').click()
+  await win.getByTestId('search-input').fill('canoes')
+  await expect(win.getByTestId('library-count')).toHaveAttribute('data-total', '1')
+  await win.getByTestId('search-input').fill('sea')
+  await expect(win.getByTestId('library-count')).toHaveAttribute('data-total', '2')
+
+  // Info shows the text, one line per row, and copies it.
+  await win.getByTestId('search-input').fill('canoes')
+  await expect(win.getByTestId('library-count')).toHaveAttribute('data-total', '1')
+  await win.getByTestId('grid-tile').first().click()
+  await win.getByTestId('viewer-info-toggle').click()
+  await expect(win.getByTestId('info-text')).toHaveText('canoes\nsea', { useInnerText: true })
+  await win.getByTestId('info-text-copy').click()
+  await expect(win.getByTestId('info-text-copy')).toHaveText('Copied')
+  expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toBe('canoes\nsea')
 })

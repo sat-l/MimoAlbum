@@ -221,4 +221,6 @@ export interface MediaDetail {
   favorite: boolean
   tags: Tag[]
   albums: { id: number; name: string }[]
+  /** Text read in the photo by AI (#29), one line per row; null if none or not read yet. */
+  text: string | null
 }

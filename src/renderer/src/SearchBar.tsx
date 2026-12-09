@@ -57,7 +57,7 @@ export function SearchBar({ lib, filter, query, onQuery, onExitSimilar }: Props)
         ref={input}
         type="search"
         className="search-input"
-        placeholder="Search people, places, tags, albums, cameras…  (Ctrl+F)"
+        placeholder="Search people, places, text, tags, albums…  (Ctrl+F)"
         aria-label="Search"
         value={text}
         maxLength={200}

@@ -69,3 +69,38 @@ export function activeFaceManifest(): ModelManifest | null {
   if (!testFile) return process.env.MIMO_TEST_AI_MANIFEST ? null : FACE_MANIFEST // never download real models in tests
   return parseManifest(JSON.parse(readFileSync(testFile, 'utf8')))
 }
+
+const PPOCR_DET = 'https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d'
+const PPOCR_REC = 'https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx/resolve/89d3a50e2c27e2e7cceeab0e944c25c807d5db4f'
+
+/**
+ * Text-reading models from PaddleOCR (Apache 2.0), downloaded when AI is first used: PP-OCRv5 mobile
+ * finds text, the PP-OCRv5 latin recognizer reads it (English and other languages written in Latin
+ * letters, accents included). 13 MB. Its characters (ocr-latin-chars.json) ship with the app.
+ */
+export const TEXT_MANIFEST: ModelManifest = {
+  id: 'text-ppocrv5-latin',
+  version: 1,
+  credit: 'PP-OCRv5 text detection and Latin recognition models from PaddleOCR (Apache 2.0 licence)',
+  files: [
+    {
+      name: 'textdet.onnx',
+      url: `${PPOCR_DET}/inference.onnx`,
+      sha256: 'a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d',
+      size: 4_826_518
+    },
+    {
+      name: 'textrec.onnx',
+      url: `${PPOCR_REC}/inference.onnx`,
+      sha256: '7888113072263cb471b93f66dd5e2ad70548dc526fa1ace760d0d973dd121498',
+      size: 8_042_023
+    }
+  ]
+}
+
+/** Tests point the app at tiny stand-in text models served from this computer. */
+export function activeTextManifest(): ModelManifest | null {
+  const testFile = process.env.MIMO_TEST_TEXT_MANIFEST
+  if (!testFile) return process.env.MIMO_TEST_AI_MANIFEST ? null : TEXT_MANIFEST // never download real models in tests
+  return parseManifest(JSON.parse(readFileSync(testFile, 'utf8')))
+}

@@ -7,6 +7,7 @@ export const IPC = {
   getSettings: 'settings:get',
   updateSettings: 'settings:update',
   getAppInfo: 'app:info',
+  copyText: 'app:copy-text',
   trackEvent: 'telemetry:track',
   libraryFolders: 'library:folders',
   libraryAddFolder: 'library:add-folder',
@@ -69,6 +70,8 @@ export interface MimoApi {
   getSettings(): Promise<Settings>
   updateSettings(patch: unknown): Promise<Settings>
   getAppInfo(): Promise<AppInfo>
+  /** Puts text on the clipboard (the sandboxed UI can't reach it directly). */
+  copyText(text: string): Promise<void>
   track(name: string, props?: Record<string, string | number | boolean>): void
   library: {
     folders(): Promise<LibraryFolder[]>

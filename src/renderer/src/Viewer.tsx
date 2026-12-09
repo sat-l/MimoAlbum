@@ -223,6 +223,7 @@ function InfoPanel({ detail: d }: { detail: MediaDetail }) {
         ))}
         <TagInput id={d.id} />
       </div>
+      {d.text && <PhotoText text={d.text} />}
       {d.albums.length > 0 && (
         <>
           <h3>In albums</h3>
@@ -233,6 +234,27 @@ function InfoPanel({ detail: d }: { detail: MediaDetail }) {
       )}
       <button onClick={() => window.mimo.library.showInFolder(d.id)} data-testid="info-show-in-folder">Show in folder</button>
     </aside>
+  )
+}
+
+/** Text AI read in the photo, with a button to copy it. */
+function PhotoText({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => setCopied(false), [text])
+  return (
+    <>
+      <h3>Text in photo</h3>
+      <p className="info-text" data-testid="info-text">{text}</p>
+      <button
+        onClick={async () => {
+          await window.mimo.copyText(text)
+          setCopied(true)
+        }}
+        data-testid="info-text-copy"
+      >
+        {copied ? 'Copied' : 'Copy text'}
+      </button>
+    </>
   )
 }
 

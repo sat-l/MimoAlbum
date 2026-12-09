@@ -49,8 +49,16 @@ inputs and outputs as the real ones, so tests run the whole AI path without the 
 Also stand-in face models (`detector.onnx` for YuNet, `recognizer.onnx` for SFace, same inputs and outputs):
 the detector sees a face in any red 32 x 32 square on the 32 px grid of a 640 x 640 photo; the recognizer
 tells "people" apart by which quarter of the face has a magenta patch.
+And stand-in text models (`textdet.onnx`, `textrec.onnx`, same inputs and outputs as PP-OCRv5): the detector
+marks strongly coloured pixels as text (white and pale colours are not); the recognizer reads a row of
+coloured blocks, one letter per colour (see `scripts/generate_ai_fixtures.mjs`).
 Regenerate with `node scripts/generate_ai_fixtures.mjs`.
 
 ## faces/
 Photos of made-up "people" for the stand-in face models (never real faces): 6 photos, 7 faces of 3 people.
 Who is where is in `faces/expected.json`. Regenerate with `node scripts/generate_face_fixtures.mjs`.
+
+## text/
+Photos with made-up "text" for the stand-in text models: words written as rows of coloured blocks, one
+colour per letter. The text in each photo is in `text/expected.json`. Regenerate with
+`node scripts/generate_text_fixtures.mjs`.

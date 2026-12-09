@@ -152,3 +152,4 @@ button.tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 .header-actions .menu { left: auto; right: 0; }
 .person-menu-item { display: flex; align-items: center; gap: 8px; }
 .person-menu-item img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; background: #ffffff14; }
+.info-text { margin: 0 0 8px; white-space: pre-wrap; font-size: 13px; max-height: 200px; overflow: auto; user-select: text; }

@@ -34,3 +34,7 @@ installs and launches it as a smoke test. Pushing a tag such as `v0.1.0-beta.1` 
 - Faces: [YuNet](https://huggingface.co/opencv/face_detection_yunet) (MIT licence) and
   [SFace](https://huggingface.co/opencv/face_recognition_sface) (Apache 2.0 licence) from the
   [OpenCV Zoo](https://github.com/opencv/opencv_zoo). Downloaded the first time faces are on; faces never leave this computer.
+- Text in photos: [PP-OCRv5](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx) text detection and
+  [Latin recognition](https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx) models from
+  [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) (Apache 2.0 licence). Downloaded the first time AI is on.
+  The recognizer's character list (`src/main/ai/ocr-latin-chars.json`) comes from the same model.

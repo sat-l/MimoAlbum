@@ -11,7 +11,7 @@ import { basename, dirname as parentDir } from 'node:path'
 import type { ThumbSource } from '../thumbs/thumbnailer'
 import { cameraLabel, foldText, likePattern, searchWords, type Camera, type LibraryQuery } from '@shared/query'
 
-const SCHEMA_VERSION = 7
+const SCHEMA_VERSION = 8
 
 /** Identifies the version of a file an embedding was made from (size and whole milliseconds). */
 const sourceKey = (size: number, mtimeMs: number) => `${size}|${Math.round(mtimeMs)}`
@@ -190,6 +190,19 @@ export class LibraryDb {
     if (version < 7) {
       // A person the user said a face isn't ("Not this person"): grouping never puts it back with them.
       this.db.exec('ALTER TABLE faces ADD COLUMN not_person INTEGER')
+    }
+    if (version < 8) {
+      // Text in photos (#29): one row per photo read, like face_scans ('' when there is none).
+      // text_key: folded (lower case, no accents) for search.
+      this.db.exec(`
+        CREATE TABLE photo_text (
+          media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+          model TEXT NOT NULL,
+          source TEXT NOT NULL,
+          text TEXT NOT NULL,
+          text_key TEXT NOT NULL
+        );
+      `)
     }
     this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
   }
@@ -386,8 +399,12 @@ export class LibraryDb {
       for (const w of words) {
         const tagIds = tags.filter((t) => foldText(t.name).includes(w)).map((t) => t.id)
         const albumIds = albums.filter((a) => foldText(a.name).includes(w)).map((a) => a.id)
-        const any = [`place_key LIKE ? ESCAPE '\\'`, `camera LIKE ? ESCAPE '\\'`]
-        args.push(likePattern(w), likePattern(w))
+        const any = [
+          `place_key LIKE ? ESCAPE '\\'`,
+          `camera LIKE ? ESCAPE '\\'`,
+          `id IN (SELECT media_id FROM photo_text WHERE text_key LIKE ? ESCAPE '\\')`
+        ]
+        args.push(likePattern(w), likePattern(w), likePattern(w))
         if (tagIds.length) any.push(`id IN (SELECT media_id FROM media_tags WHERE tag_id IN (${tagIds.join(',')}))`)
         if (albumIds.length) any.push(`id IN (SELECT media_id FROM album_items WHERE album_id IN (${albumIds.join(',')}))`)
         where.push(`(${any.join(' OR ')})`)
@@ -526,7 +543,8 @@ export class LibraryDb {
       id: r.id, name: basename(r.path), folder: parentDir(r.path), kind: r.kind, width: r.width, height: r.height,
       capturedAt: r.captured_at, capturedAtSource: r.captured_at_source, hasTimeZone: !!r.has_time_zone,
       make: r.make, model: r.model, gps: r.lat !== null && r.lon !== null ? { lat: r.lat, lon: r.lon, alt: r.alt } : null,
-      durationSec: r.duration_sec, size: r.size, place: r.place || null
+      durationSec: r.duration_sec, size: r.size, place: r.place || null,
+      text: (this.stmt('SELECT text FROM photo_text WHERE media_id = ?').get(id) as { text: string } | undefined)?.text || null
     }
   }
 
@@ -568,9 +586,48 @@ export class LibraryDb {
     const r = this.stmt(
       `SELECT (SELECT COALESCE(SUM(LENGTH(vec)), 0) + COUNT(*) * 40 FROM embeddings)
             + (SELECT COALESCE(SUM(LENGTH(vec)), 0) + COUNT(*) * 50 FROM faces)
-            + (SELECT COUNT(*) * 40 FROM face_scans) AS n`
+            + (SELECT COUNT(*) * 40 FROM face_scans)
+            + (SELECT COALESCE(SUM(LENGTH(text) * 2), 0) + COUNT(*) * 40 FROM photo_text) AS n`
     ).get() as { n: number }
     return r.n
+  }
+
+  // ---- Text in photos ------------------------------------------------------------------------
+
+  /** Photos (not videos) not read for text by this model since they last changed, newest first. */
+  textQueue(model: string, limit: number): ThumbSource[] {
+    return (this.stmt(
+      `SELECT m.id, m.path, m.kind, m.size, m.mtime_ms, m.orientation, m.duration_sec FROM media m
+       LEFT JOIN photo_text t ON t.media_id = m.id
+       WHERE m.kind = 'photo' AND (t.media_id IS NULL OR t.model != ? OR t.source != ${SOURCE_SQL})
+       ORDER BY m.sort_key DESC, m.id DESC LIMIT ?`
+    ).all(model, limit) as { id: number; path: string; kind: 'photo' | 'video'; size: number; mtime_ms: number; orientation: number; duration_sec: number | null }[])
+      .map((r) => ({ id: r.id, path: r.path, kind: r.kind, size: r.size, mtimeMs: r.mtime_ms, orientation: r.orientation, durationSec: r.duration_sec }))
+  }
+
+  /** Records the text read in each photo ('' for none, or unreadable), replacing earlier results. */
+  saveText(model: string, rows: { src: ThumbSource; text: string }[]) {
+    const put = this.stmt(
+      'INSERT OR REPLACE INTO photo_text (media_id, model, source, text, text_key) SELECT id, ?, ?, ?, ? FROM media WHERE id = ?'
+    )
+    this.transaction(() => {
+      for (const { src, text } of rows) put.run(model, sourceKey(src.size, src.mtimeMs), text, foldText(text), src.id)
+    })
+  }
+
+  /** Photos read for text by this model, out of all photos, and how many had text. */
+  textCounts(model: string): { done: number; total: number; withText: number } {
+    const r = this.stmt(
+      `SELECT COUNT(*) AS total, COUNT(t.media_id) AS done, COUNT(CASE WHEN t.text != '' THEN 1 END) AS withText FROM media m
+       LEFT JOIN photo_text t ON t.media_id = m.id AND t.model = ? AND t.source = ${SOURCE_SQL}
+       WHERE m.kind = 'photo'`
+    ).get(model) as { total: number; done: number; withText: number }
+    return { done: r.done, total: r.total, withText: r.withText }
+  }
+
+  /** Deletes all text read in photos (Clear AI data). */
+  clearText() {
+    this.db.exec('DELETE FROM photo_text')
   }
 
   // ---- Faces ---------------------------------------------------------------------------------

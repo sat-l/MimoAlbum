@@ -35,6 +35,35 @@ function IndexProgress({ index }: { index: NonNullable<AiStatus['index']> }) {
   )
 }
 
+/** Text models download and reading text in photos. */
+function TextProgress({ t }: { t: NonNullable<AiStatus['textStatus']> }) {
+  let text: string
+  if (t.state === 'downloading') text = `Downloading the text-reading models: ${mb(t.received)} of ${mb(t.total)}.`
+  else if (t.state === 'error') text = t.error ?? "Reading text in photos couldn't start."
+  else if (!t.loaded || !t.index) text = 'Starting to read text in photos…'
+  else {
+    const { done, total, found = 0 } = t.index
+    const withText = `text in ${count(found)}`
+    text = done >= total
+      ? `All ${count(total)} photos read for text: ${withText}.`
+      : `${t.index.paused ? 'Paused' : 'Reading text in photos'}: ${count(done)} of ${count(total)}, ${withText}.`
+  }
+  return (
+    <p className="muted" data-testid="ai-text-status" data-state={t.state} data-loaded={t.loaded ? '1' : '0'}
+      data-done={t.index?.done ?? ''} data-total={t.index?.total ?? ''} data-found={t.index?.found ?? ''}>
+      {text}
+      {t.state === 'error' && (
+        <>
+          {' '}
+          <button data-testid="ai-text-retry" onClick={() => window.mimo.ai.retry()}>Try again</button>
+        </>
+      )}
+      {t.state === 'downloading' && t.total > 0 && <progress max={t.total} value={t.received} />}
+      {t.index && t.index.done < t.index.total && <progress max={t.index.total} value={t.index.done} />}
+    </p>
+  )
+}
+
 /** Face models download and face indexing, under the faces switch. */
 function FaceProgress({ f }: { f: NonNullable<AiStatus['faceStatus']> }) {
   let text: string
@@ -71,7 +100,8 @@ function AiData({ status, onStatus }: { status: AiStatus; onStatus: (s: AiStatus
   const [withModel, setWithModel] = useState(false)
   // Look again when the download or indexing moves on (cheap: a folder listing and one query).
   const f = status.faceStatus
-  const tick = `${status.state}|${status.index?.done ?? ''}|${Math.round(status.received / 5e6)}|${f?.state ?? ''}|${f?.index?.done ?? ''}|${status.faces}`
+  const t = status.textStatus
+  const tick = `${status.state}|${status.index?.done ?? ''}|${Math.round(status.received / 5e6)}|${f?.state ?? ''}|${f?.index?.done ?? ''}|${status.faces}|${t?.state ?? ''}|${t?.index?.done ?? ''}`
   useEffect(() => {
     window.mimo.ai.diskUsage().then(setUsage)
   }, [tick])
@@ -175,6 +205,7 @@ export function AiSettings() {
         {status.enabled ? 'Faces stay on this computer. Turning this off deletes everything about faces.' : 'Needs AI to be on.'}
       </p>
       {status.faces && status.faceStatus && <FaceProgress f={status.faceStatus} />}
+      {status.textStatus && <TextProgress t={status.textStatus} />}
       <AiData status={status} onStatus={setStatus} />
     </>
   )

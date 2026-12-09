@@ -11,6 +11,7 @@ import { AiController } from '../../src/main/ai/controller'
 import type { AiEngine } from '../../src/main/ai/engine'
 import type { Indexer } from '../../src/main/ai/indexer'
 import type { FaceIndexer } from '../../src/main/ai/face-indexer'
+import type { BackgroundIndexer } from '../../src/main/ai/indexer'
 import { ModelStore } from '../../src/main/ai/models'
 import { SettingsStore } from '../../src/main/settings-store'
 import { formatBytes, type ModelFile, type ModelManifest } from '../../src/shared/ai'
@@ -194,6 +195,13 @@ describe('AI settings controls', () => {
       this.faceLoads++
       return 'cpu' as const
     }
+    textLoads = 0
+    textFails = false
+    async loadText() {
+      this.textLoads++
+      if (this.textFails) throw new Error('no')
+      return 'cpu' as const
+    }
   }
   class FakeIndexer extends EventEmitter {
     log: string[] = []
@@ -239,6 +247,65 @@ describe('AI settings controls', () => {
     })
     return { ...s, faceModels, faceIndexer, facesCleared: () => facesCleared }
   }
+
+  async function withText(fails = false) {
+    const s = await setup()
+    s.engine.textFails = fails
+    const textModels = new ModelStore(join(dir, 'text-models'), { id: 'text', version: 1, credit: 'test', files: [file({ name: 'textdet.onnx' })] })
+    const textIndexer = new FakeIndexer()
+    let textCleared = 0
+    s.ai.setTextSupport({ models: textModels, indexer: textIndexer as unknown as BackgroundIndexer, clear: () => textCleared++ })
+    s.ai.retry()
+    await new Promise<void>((resolve) => {
+      const check = () => {
+        const t = s.ai.status().textStatus
+        if (t?.loaded || t?.state === 'error') resolve()
+      }
+      s.ai.on('status', check)
+      check()
+    })
+    return { ...s, textModels, textIndexer, textCleared: () => textCleared }
+  }
+
+  it('starts reading text after the AI: downloads the text models, loads them, reads photos', async () => {
+    const { ai, engine, textModels, textIndexer, events } = await withText()
+    expect(textModels.status().state).toBe('ready')
+    expect(engine.textLoads).toBe(1)
+    expect(textIndexer.log).toContain('start')
+    expect(ai.textReady).toBe(true)
+    expect(ai.status().textStatus).toMatchObject({ state: 'ready', loaded: true, index: { done: 7, total: 9 } })
+    expect(events.map((e) => e[0])).toContain('ai.text_started')
+  })
+
+  it('reading text has no switch of its own: faces off leaves it; AI off stops it; Clear deletes its data', async () => {
+    const { ai, textIndexer, textModels, textCleared } = await withText()
+    ai.setFaces(false)
+    expect(ai.status().textStatus).toMatchObject({ loaded: true })
+    textIndexer.log = []
+    ai.clearData(false)
+    expect(textCleared()).toBe(1)
+    expect(textIndexer.log).toEqual(['stop', 'start'])
+    ai.setEnabled(false)
+    expect(textIndexer.log.at(-1)).toBe('stop')
+    expect(ai.status().textStatus).toBeNull()
+    expect(ai.textReady).toBe(false)
+    ai.clearData(true)
+    expect(textCleared()).toBe(2)
+    expect(textModels.diskBytes()).toBe(0)
+  })
+
+  it("says so when reading text can't start, and Try again loads it again", async () => {
+    const { ai, engine, events } = await withText(true)
+    expect(ai.status().textStatus).toMatchObject({ state: 'error', loaded: false, error: expect.stringContaining('Reading text') })
+    expect(ai.status().state).not.toBe('error') // the rest of AI keeps working
+    expect(events.map((e) => e[0])).toContain('ai.text_failed')
+    await expect(ai.readText({ data: new Uint8Array(3), width: 1, height: 1 })).rejects.toThrow('not running')
+    engine.textFails = false
+    ai.retry()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(engine.textLoads).toBe(2)
+    expect(ai.status().textStatus).toMatchObject({ state: 'ready', loaded: true })
+  })
 
   it('starts face recognition after the AI: downloads the face models, loads them, looks for faces', async () => {
     const { ai, engine, faceModels, faceIndexer } = await withFaces()
