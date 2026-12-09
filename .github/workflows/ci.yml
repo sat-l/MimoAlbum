@@ -47,6 +47,11 @@ jobs:
           version: 0.0.1-beta.0
       - name: Package Windows installer
         run: npx electron-builder --win --publish never
+      - name: Test the packaged app (AI and HEIC workers run from app.asar.unpacked)
+        shell: bash
+        env:
+          MIMO_PACKAGED_APP: release/win-unpacked/MimoAlbum.exe
+        run: npx playwright test -c playwright.packaged.config.ts --trace off
       - uses: actions/upload-artifact@v4
         with:
           name: MimoAlbum-windows-installer

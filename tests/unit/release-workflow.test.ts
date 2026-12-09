@@ -16,9 +16,18 @@ describe('release workflow', () => {
     expect(windows).toContain(SHARED)
     expect(windows).toMatch(/version: \d+\.\d+\.\d+-beta\.\d+/)
     // Tests live only in the shared action, so the two can't drift apart.
-    for (const wf of [release, windows]) expect(wf).not.toMatch(/playwright test|npm test/)
+    for (const wf of [release, windows]) expect(wf).not.toMatch(/playwright test --trace|npm test/)
     expect(shared).toMatch(/npm test/)
     expect(shared).toMatch(/playwright test/)
+  })
+
+  it('tests the packaged app before shipping it, in CI and in the release (#47)', () => {
+    const packaged = 'playwright test -c playwright.packaged.config.ts'
+    const windows = ci.slice(ci.indexOf('\n  windows:'))
+    expect(windows.indexOf(packaged)).toBeGreaterThan(windows.indexOf('electron-builder --win'))
+    const at = release.indexOf(packaged)
+    expect(at).toBeGreaterThan(release.indexOf('electron-builder --win'))
+    expect(at).toBeLessThan(release.indexOf('--draft=false'))
   })
 
   it('creates no tag before publishing, so a failed run can be retried with the same version', () => {

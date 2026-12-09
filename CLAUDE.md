@@ -19,7 +19,10 @@ edited videos. There is **no backend in v0.x**: user media never leaves the mach
   from the thumbnailer that is kept in memory only. Images are prepared in main: the AI process never loads sharp.
   Tests use tiny stand-in models in `tests/fixtures/ai/` (`node scripts/generate_ai_fixtures.mjs`);
   never download the real model in tests or CI.
-- Native/binary deps must be listed under `asarUnpack` in `electron-builder.yml`.
+- Native/binary deps must be listed under `asarUnpack` in `electron-builder.yml`, and so must every package
+  a worker that runs from `app.asar.unpacked` (AI, HEIC) needs at runtime, including their dependencies.
+  `tests/packaged/` checks this on the packaged app (CI Windows job and the release, before publishing):
+  `MIMO_PACKAGED_APP=<exe> npx playwright test -c playwright.packaged.config.ts`.
 - `tests/unit/`: Vitest, for pure logic. `tests/e2e/`: Playwright driving the real Electron app.
 - `tests/fixtures/`: tiny generated test media (`media/`: formats and metadata; `edge/`: orientations
   1-8, nested folders, duplicates, Unicode names), each with an `expected.json`. See its README.

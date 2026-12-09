@@ -21,6 +21,7 @@ asarUnpack:
   # The AI process and its runtime (native, with DirectML for the graphics card).
   - out/main/ai-worker.js
   - node_modules/onnxruntime-node/**
+  - node_modules/onnxruntime-common/**
   - out/main/chunks/**
   - node_modules/heic-decode/**
   - node_modules/libheif-js/**
