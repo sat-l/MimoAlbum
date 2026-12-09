@@ -4,14 +4,6 @@ on:
   pull_request:
   push:
     branches: [main]
-  # Run CI by hand to get a Windows installer to try (Actions → CI → Run workflow). Normal runs
-  # don't keep one: at ~190 MB each they filled Actions storage. Releases publish installers.
-  workflow_dispatch:
-    inputs:
-      installer:
-        description: Keep the Windows installer as a download (1 day)
-        type: boolean
-        default: true
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -60,13 +52,13 @@ jobs:
         env:
           MIMO_PACKAGED_APP: release/win-unpacked/MimoAlbum.exe
         run: npx playwright test -c playwright.packaged.config.ts --trace off
+      # Only main keeps the installer, briefly (~180 MB each; #49). PRs still build and test it above.
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch' && inputs.installer
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           name: MimoAlbum-windows-installer
           path: release/*.exe
-          retention-days: 1
-          compression-level: 0 # the installer is already compressed
+          retention-days: 3
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

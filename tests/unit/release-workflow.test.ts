@@ -40,4 +40,11 @@ describe('release workflow', () => {
     expect(release).toMatch(/select\(\.draft\)[\s\S]*DELETE/) // clears an earlier try's draft
     expect(release).toContain('--draft=false')
   })
+
+  it('stores the CI installer only for main, for 3 days (#49: Actions storage)', () => {
+    const upload = ci.slice(ci.indexOf('\n      - uses: actions/upload-artifact', ci.indexOf('electron-builder --win')))
+    const installer = upload.slice(0, upload.indexOf('MimoAlbum-windows-installer') + 200)
+    expect(installer).toContain("if: github.event_name == 'push' && github.ref == 'refs/heads/main'")
+    expect(installer).toContain('retention-days: 3')
+  })
 })

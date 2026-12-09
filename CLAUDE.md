@@ -33,8 +33,8 @@ edited videos. There is **no backend in v0.x**: user media never leaves the mach
 - `npm run check`: typecheck + lint + unit tests. Run before every commit.
 - `npm run build && xvfb-run -a npx playwright test --trace off`: e2e on Linux (in this container).
 - `npm run dev`: run the app with hot reload.
-- Windows installer and Windows e2e run in GitHub Actions (`.github/workflows/ci.yml`). CI keeps the
-  installer only on a manual run (Actions → CI → Run workflow), for 1 day: Actions storage is 0.5 GB.
+- Windows installer and Windows e2e run in GitHub Actions (`.github/workflows/ci.yml`). Only pushes to
+  main keep the installer as an artifact, for 3 days (#49): Actions storage is 0.5 GB.
 - Nightly scale test (`.github/workflows/nightly-scale.yml`, Windows): 50,000 items from cached Unsplash
   Lite photos (never commit them); limits in `scripts/scale/thresholds.json`; a regression opens a
   `source:telemetry` issue. Local dry run: `node scripts/scale/build-library.mjs <jpgDir> <out> 3000`,
