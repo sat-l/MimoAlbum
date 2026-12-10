@@ -3,7 +3,7 @@
 A local-first Windows desktop app for organizing photos and videos, searching them with on-device AI,
 and turning them into memories and auto-edited videos. Your media never leaves your computer.
 
-See [ROADMAP.md](ROADMAP.md) for what's coming.
+See [docs/SPEC.md](docs/SPEC.md) for the goals and where each stands, and [ROADMAP.md](ROADMAP.md) for what's coming.
 
 ## Development
 Requires Node 22.
