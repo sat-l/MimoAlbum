@@ -116,6 +116,13 @@ test('without a graphics card, AI is off and says why; the user can still turn i
   await expect(win.getByTestId('ai-model-status')).toHaveAttribute('data-engine', 'cpu', { timeout: 30_000 })
 })
 
+test('if the graphics card crashes the AI while loading, it runs on the processor and says why (#52)', async () => {
+  await openSettings({ MIMO_TEST_GPU: '1', MIMO_TEST_AI_MANIFEST: manifest(), MIMO_TEST_AI_CRASH_ON_GPU: '1' })
+  await expect(win.getByTestId('ai-model-status')).toHaveAttribute('data-engine', 'cpu', { timeout: 30_000 })
+  await expect(win.getByTestId('ai-model-status')).toHaveAttribute('data-state', 'ready')
+  await expect(win.getByTestId('ai-reason')).toContainText("graphics card couldn't run the AI")
+})
+
 test('a damaged download shows a message and can be retried', async () => {
   await openSettings({ MIMO_TEST_GPU: '1', MIMO_TEST_AI_MANIFEST: manifest(true) })
   await expect(win.getByTestId('ai-model-status')).toHaveAttribute('data-state', 'error', { timeout: 30_000 })

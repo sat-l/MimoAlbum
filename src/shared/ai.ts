@@ -31,6 +31,8 @@ export interface AiStatus {
   enabled: boolean
   /** null if the graphics card check hasn't run. */
   gpuFound: boolean | null
+  /** The graphics card crashed the AI while loading, so it runs on the processor (until the app restarts). */
+  gpuFailed?: boolean
   state: ModelState
   /** Download progress in bytes. */
   received: number
@@ -142,7 +144,8 @@ export function hasUsableGpu(info: unknown): boolean {
 }
 
 /** Explains the AI setting in Settings. */
-export function aiReason(s: Pick<AiStatus, 'enabled' | 'gpuFound'>): string {
+export function aiReason(s: Pick<AiStatus, 'enabled' | 'gpuFound' | 'gpuFailed'>): string {
+  if (s.enabled && s.gpuFailed) return "Your graphics card couldn't run the AI, so it runs on the processor. It works, but indexing is slower."
   if (s.gpuFound === false) {
     return s.enabled
       ? 'No graphics card was found, so AI runs on the processor. It works, but indexing is slower.'

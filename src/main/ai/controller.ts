@@ -43,6 +43,12 @@ export class AiController extends EventEmitter {
   private engineState: AiStatus['engine'] = null
   private engineError: string | null = null
   private restarts = 0
+  /** Counts start attempts, so a failed attempt doesn't undo a newer one (the restart after a crash). */
+  private startAttempt = 0
+  /** Models are loading on the graphics card right now: if the AI process dies, the card crashed it. */
+  private loadingOnGpu = false
+  /** The graphics card crashed the AI process while loading: run on the processor until the app restarts. */
+  private gpuCrashed = false
   private indexer: Indexer | null = null
   private clearIndex: (() => void) | null = null
   private downloadStarted = 0
@@ -79,7 +85,14 @@ export class AiController extends EventEmitter {
         a.indexer.stop()
       }
       log.warn(`AI process stopped (exit code ${this.engine.lastExitCode})`)
-      if (this.restarts++ < MAX_RESTARTS) void this.startEngine()
+      if (this.loadingOnGpu) {
+        // A native crash in the graphics card driver or DirectML: no error reaches us, the process just dies.
+        this.loadingOnGpu = false
+        this.gpuCrashed = true
+        log.warn('The AI process stopped while loading on the graphics card: using the processor instead')
+        this.track('ai.gpu_crashed')
+        void this.startEngine()
+      } else if (this.restarts++ < MAX_RESTARTS) void this.startEngine()
       else this.fail('The AI stopped unexpectedly. It will try again the next time MimoAlbum starts.')
     })
   }
@@ -87,12 +100,13 @@ export class AiController extends EventEmitter {
   status(): AiStatus {
     const { enabled, gpuFound, faces } = this.settings.get().ai
     const model = this.models.status()
-    if (!enabled) return { ...model, enabled: false, gpuFound, faces, state: 'off', engine: null, error: undefined, index: null, faceStatus: null, textStatus: null }
+    const gpuFailed = this.gpuCrashed
+    if (!enabled) return { ...model, enabled: false, gpuFound, gpuFailed, faces, state: 'off', engine: null, error: undefined, index: null, faceStatus: null, textStatus: null }
     const index = model.state === 'ready' && this.indexer ? this.indexer.status() : null
     const faceStatus = this.addOnStatus('faces')
     const textStatus = this.addOnStatus('text')
-    if (this.engineError && model.state === 'ready') return { ...model, enabled: true, gpuFound, faces, state: 'error', error: this.engineError, engine: null, index, faceStatus, textStatus }
-    return { ...model, enabled: true, gpuFound, faces, engine: this.engineState, index, faceStatus, textStatus }
+    if (this.engineError && model.state === 'ready') return { ...model, enabled: true, gpuFound, gpuFailed, faces, state: 'error', error: this.engineError, engine: null, index, faceStatus, textStatus }
+    return { ...model, enabled: true, gpuFound, gpuFailed, faces, engine: this.engineState, index, faceStatus, textStatus }
   }
 
   private addOnStatus(name: AddOnName): AddOnStatus | null {
@@ -162,11 +176,15 @@ export class AiController extends EventEmitter {
       await a.models.ensure()
       if (a.models.status().state !== 'ready' || !this.engine.running || !a.wanted()) return
       const t0 = Date.now()
-      const kind = await a.load(a.models.dir, ai.gpuFound === true)
+      const gpu = this.useGpu()
+      this.loadingOnGpu = gpu
+      const kind = await a.load(a.models.dir, gpu)
+      this.loadingOnGpu = false
       a.loaded = true
       this.track(`ai.${a.name}_started`, { engine: kind, ms: Date.now() - t0 })
       a.indexer.start()
     } catch (e) {
+      this.loadingOnGpu = false
       log.error(`${a.name} models could not start`, e)
       this.track(`ai.${a.name}_failed`)
       if (this.engine.running) a.error = a.failMessage
@@ -277,6 +295,7 @@ export class AiController extends EventEmitter {
     this.restarts = 0
     this.engineError = null
     for (const a of this.addOns.values()) a.error = null
+    this.emit('status', this.status()) // shows "Starting the AI…" at once
     void this.models.ensure().then(() => this.startEngine())
     this.startAddOns()
   }
@@ -310,15 +329,23 @@ export class AiController extends EventEmitter {
     const ai = this.settings.get().ai
     if (!ai.enabled || this.models.status().state !== 'ready' || this.engineState !== null || this.engineError) return
     this.engineState = 'starting'
+    const attempt = ++this.startAttempt
     this.emit('status', this.status())
     try {
       const t0 = Date.now()
-      this.engineState = await this.engine.start(this.models.dir, ai.gpuFound === true)
+      const gpu = this.useGpu()
+      this.loadingOnGpu = gpu
+      const kind = await this.engine.start(this.models.dir, gpu)
+      this.loadingOnGpu = false
+      this.engineState = kind
       this.track('ai.engine_started', { engine: this.engineState, ms: Date.now() - t0 })
       log.info(`AI running on the ${this.engineState === 'gpu' ? 'graphics card' : 'processor'}`)
       this.indexer?.start()
       this.startAddOns()
     } catch (e) {
+      // The process died and the exit handler already started again: leave that attempt alone.
+      if (attempt !== this.startAttempt) return
+      this.loadingOnGpu = false
       log.error('AI could not start', e)
       this.track('ai.engine_failed')
       this.engine.stop()
@@ -326,6 +353,11 @@ export class AiController extends EventEmitter {
       if (this.settings.get().ai.enabled) this.engineError = "The AI couldn't start on this computer. Try again, or turn AI off."
     }
     this.emit('status', this.status())
+  }
+
+  /** Use the graphics card if one was found and it hasn't crashed the AI process. */
+  private useGpu(): boolean {
+    return this.settings.get().ai.gpuFound === true && !this.gpuCrashed
   }
 
   private fail(message: string) {
