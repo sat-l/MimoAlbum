@@ -182,10 +182,27 @@ describe('AI settings controls', () => {
   /** A stand-in AI process that starts at once. */
   class FakeEngine extends EventEmitter {
     running = false
-    lastExitCode = null
-    async start() {
+    lastExitCode: number | null = null
+    /** Starts asked for, as [gpu]. */
+    starts: boolean[] = []
+    /** Crash (like a native crash: the process just dies) while loading on the graphics card. */
+    crashOnGpu = false
+    /** Crash while loading this many more times, wherever it loads. */
+    crashes = 0
+    start(_dir: string, gpu: boolean) {
+      this.starts.push(gpu)
+      if ((gpu && this.crashOnGpu) || this.crashes > 0) {
+        if (!gpu || !this.crashOnGpu) this.crashes--
+        // What AiEngine does when the process dies mid-load: the load fails, then 'exit'.
+        return new Promise<'gpu' | 'cpu'>((_, reject) => setTimeout(() => {
+          this.running = false
+          this.lastExitCode = 3221225477
+          reject(new Error('the AI process stopped'))
+          this.emit('exit')
+        }, 1))
+      }
       this.running = true
-      return 'cpu' as const
+      return Promise.resolve(gpu ? 'gpu' as const : 'cpu' as const)
     }
     stop() {
       this.running = false
@@ -217,11 +234,12 @@ describe('AI settings controls', () => {
     }
   }
 
-  async function setup() {
+  async function setup(gpuFound = false, prepare: (e: FakeEngine) => void = () => {}) {
     const settings = new SettingsStore(dir)
-    settings.update({ ai: { enabled: true, gpuFound: true } })
+    settings.update({ ai: { enabled: true, gpuFound } })
     const models = new ModelStore(join(dir, 'models'), { id: 'test-model', version: 1, credit: 'test', files: [file()] })
     const engine = new FakeEngine()
+    prepare(engine)
     const events: [string, unknown][] = []
     const ai = new AiController(settings, models, engine as unknown as AiEngine, (name, props) => events.push([name, props]))
     const indexer = new FakeIndexer()
@@ -229,9 +247,58 @@ describe('AI settings controls', () => {
     let cleared = 0
     ai.setDataClearer(() => cleared++)
     ai.start(null)
-    await new Promise<void>((resolve) => ai.on('status', (s) => s.engine === 'cpu' && resolve()))
+    await new Promise<void>((resolve) => ai.on('status', (s) => (s.engine === 'cpu' || s.engine === 'gpu') && resolve()))
     return { settings, models, engine, ai, indexer, events, cleared: () => cleared }
   }
+
+  it('runs on the graphics card when one was found', async () => {
+    const { ai, engine } = await setup(true)
+    expect(engine.starts).toEqual([true])
+    expect(ai.status()).toMatchObject({ state: 'ready', engine: 'gpu', gpuFailed: false })
+  })
+
+  it('falls back to the processor when the graphics card crashes the AI process while loading (#52)', async () => {
+    const { ai, engine, events, indexer } = await setup(true, (e) => { e.crashOnGpu = true })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(engine.starts).toEqual([true, false])
+    expect(ai.ready).toBe(true)
+    expect(ai.status()).toMatchObject({ state: 'ready', engine: 'cpu', gpuFailed: true })
+    expect(indexer.log).toContain('start')
+    expect(events.map((e) => e[0])).toEqual(expect.arrayContaining(['ai.gpu_crashed', 'ai.engine_started']))
+    expect(events.map((e) => e[0])).not.toContain('ai.engine_failed')
+    // Try again doesn't go back to the card that crashed.
+    ai.retry()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(engine.starts.at(-1)).not.toBe(true)
+  })
+
+  it('a crash while starting does not undo the automatic restart (#52)', async () => {
+    const { ai, engine } = await setup(false, (e) => { e.crashes = 1 })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(engine.starts).toEqual([false, false])
+    expect(ai.ready).toBe(true)
+    expect(ai.status()).toMatchObject({ state: 'ready', engine: 'cpu' })
+  })
+
+  it('says so when the AI keeps crashing, and Try again starts it', async () => {
+    const statuses: string[] = []
+    const settings = new SettingsStore(dir)
+    settings.update({ ai: { enabled: true, gpuFound: false } })
+    const models = new ModelStore(join(dir, 'models'), { id: 'test-model', version: 1, credit: 'test', files: [file()] })
+    const engine = new FakeEngine()
+    engine.crashes = 10
+    const ai = new AiController(settings, models, engine as unknown as AiEngine)
+    ai.on('status', (s) => statuses.push(s.state === 'error' ? 'error' : String(s.engine)))
+    ai.start(null)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(ai.status().state).toBe('error')
+    engine.crashes = 0
+    statuses.length = 0
+    ai.retry()
+    expect(statuses[0]).not.toBe('error') // shows it's starting at once
+    await new Promise((r) => setTimeout(r, 20))
+    expect(ai.status()).toMatchObject({ state: 'ready', engine: 'cpu' })
+  })
 
   async function withFaces() {
     const s = await setup()

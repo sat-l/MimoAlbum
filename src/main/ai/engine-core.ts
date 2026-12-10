@@ -31,6 +31,16 @@ export type EngineReply =
 
 export type EngineKind = 'gpu' | 'cpu'
 
+/**
+ * ONNX Runtime session options for the graphics card (DirectML) or the processor.
+ * On DirectML, only 'basic' graph optimizations: the default ('all', which includes 'extended')
+ * crashes the process natively while loading the quantized CLIP vision model on some cards
+ * (NVIDIA T400, ORT 1.31.1 / DirectML 1.15.4; #52). A native crash can't be caught here.
+ */
+export function sessionOptions(kind: EngineKind): { executionProviders: string[]; graphOptimizationLevel?: 'basic' } {
+  return kind === 'gpu' ? { executionProviders: ['dml', 'cpu'], graphOptimizationLevel: 'basic' } : { executionProviders: ['cpu'] }
+}
+
 /** Most images in one request, and the longest text, path and search allowed. */
 export const MAX_BATCH = 32
 const MAX_PATH = 4096
@@ -120,7 +130,7 @@ export class EngineCore {
     const ort = await import('onnxruntime-node')
     const open = async (kind: EngineKind) => {
       // Errors only: the PaddleOCR conversions log a warning for every unused weight.
-      const options = { executionProviders: kind === 'gpu' ? ['dml', 'cpu'] : ['cpu'], logSeverityLevel: 3 as const }
+      const options = { ...sessionOptions(kind), logSeverityLevel: 3 as const }
       const models = new TextModels({
         detector: await ort.InferenceSession.create(join(dir, 'textdet.onnx'), options),
         recognizer: await ort.InferenceSession.create(join(dir, 'textrec.onnx'), options)
@@ -143,7 +153,7 @@ export class EngineCore {
   private async loadFaces(dir: string, gpu: boolean): Promise<EngineKind> {
     const ort = await import('onnxruntime-node')
     const open = async (kind: EngineKind) => {
-      const options = { executionProviders: kind === 'gpu' ? ['dml', 'cpu'] : ['cpu'] }
+      const options = sessionOptions(kind)
       const models = new FaceModels({
         detector: await ort.InferenceSession.create(join(dir, 'detector.onnx'), options),
         recognizer: await ort.InferenceSession.create(join(dir, 'recognizer.onnx'), options)
@@ -168,7 +178,7 @@ export class EngineCore {
     const merges = (await import('./clip-merges.txt?raw')).default
     const tokenizer = new ClipTokenizer(merges)
     const open = async (kind: EngineKind) => {
-      const options = { executionProviders: kind === 'gpu' ? ['dml', 'cpu'] : ['cpu'] }
+      const options = sessionOptions(kind)
       const vision = await ort.InferenceSession.create(join(dir, 'vision.onnx'), options)
       const text = await ort.InferenceSession.create(join(dir, 'text.onnx'), options)
       const clip = new Clip({ vision, text }, tokenizer, ort)
