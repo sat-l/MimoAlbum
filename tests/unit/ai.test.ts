@@ -21,6 +21,7 @@ describe('graphics card check', () => {
     expect(aiReason({ enabled: false, gpuFound: false })).toMatch(/no graphics card/)
     expect(aiReason({ enabled: true, gpuFound: false })).toMatch(/processor/)
     expect(aiReason({ enabled: true, gpuFound: true })).toMatch(/never leave/)
+    expect(aiReason({ enabled: true, gpuFound: true, gpuFailed: true })).toMatch(/graphics card couldn't run the AI/)
   })
 })
 
