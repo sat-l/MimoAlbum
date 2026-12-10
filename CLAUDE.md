@@ -53,6 +53,8 @@ edited videos. There is **no backend in v0.x**: user media never leaves the mach
 - Heavy work (thumbnails, AI, video rendering) runs off the UI thread (worker/utility process) and
   must be cancellable with progress reporting.
 - Keep it cross-platform-clean (`path.join`, no hard-coded `\\`) even though Windows is the only target.
+- Product spec: `docs/SPEC.md` (the three goals, status and gaps). A PR that ships or changes a feature
+  updates its Status lines.
 - Small PRs, one issue each. Branch `claude/<issue-number>-<slug>`. PR body links `Closes #N`.
 
 ## Factory workflow (GitHub labels drive it)
