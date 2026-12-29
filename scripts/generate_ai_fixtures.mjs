@@ -182,11 +182,11 @@ const textrec = model(
   node('Add', ['scores', 'b'], ['logits']),
   node('Softmax', ['logits'], ['fetch_name_0'], attrInt('axis', 2)),
   int64s('mid_start', [1], [20]), int64s('mid_end', [1], [28]), int64s('axis2', [1], [2]),
-  int64s('flat3', [3], [1, 3, -1]),
+  int64s('flat3', [3], [0, 3, -1]), // 0: as many lines as came in
   floats('w', [3, CLASSES], recW),
   floats('b', [CLASSES], recB),
-  valueInfo(11, 'x', FLOAT, [1, 3, 48, 'width']),
-  valueInfo(12, 'fetch_name_0', FLOAT, [1, 'steps', CLASSES])
+  valueInfo(11, 'x', FLOAT, ['batch', 3, 48, 'width']),
+  valueInfo(12, 'fetch_name_0', FLOAT, ['batch', 'steps', CLASSES])
 )
 
 mkdirSync(out, { recursive: true })

@@ -7,7 +7,8 @@ import { EngineCore, type EngineReply } from '../../src/main/ai/engine-core'
 import { TextIndexer } from '../../src/main/ai/text-indexer'
 import { LibraryDb } from '../../src/main/library/db'
 import type { MediaMetadata } from '../../src/shared/media'
-import { REC_HEIGHT } from '../../src/shared/ocr'
+import { MAX_DETECTORS, TextModels, type OpenTextSession } from '../../src/main/ai/text-models'
+import { DET_CANVASES, REC_BATCH, REC_HEIGHT, REC_WIDTHS, detectorInput, detectorSize, recognizerInput } from '../../src/shared/ocr'
 
 const TINY = resolve('tests/fixtures/ai')
 const TEXT = resolve('tests/fixtures/text')
@@ -62,6 +63,113 @@ describe('reading text in photos (stand-in models)', () => {
     ]
     for (const req of bad) expect(await call(req), JSON.stringify(Object.keys(req))).toMatchObject({ ok: false, error: 'bad request' })
     expect(await call({ op: 'textRead', lines: [{ tensor: new Float32Array(3 * REC_HEIGHT * 16), width: 16 }] })).toMatchObject({ ok: true })
+  })
+})
+
+describe('fixed sizes for the graphics card (#55), run on the processor', () => {
+  /** Opens the stand-in models and notes every shape asked for and every shape run. */
+  async function recording(fail: (dims?: number[]) => boolean = () => false) {
+    const ort = await import('onnxruntime-node')
+    const opened: string[] = []
+    const ran = new Set<string>()
+    const held = new Set<object>() // detector sessions open now
+    let most = 0
+    const open: OpenTextSession = async (model, dims) => {
+      if (fail(dims)) throw new Error('out of graphics memory')
+      opened.push(`${model} ${dims ?? 'any'}`)
+      const s = await ort.InferenceSession.create(join(TINY, model === 'detector' ? 'textdet.onnx' : 'textrec.onnx'))
+      const run = s.run.bind(s)
+      if (model === 'detector') {
+        held.add(s)
+        most = Math.max(most, held.size)
+        const release = s.release.bind(s)
+        s.release = () => {
+          held.delete(s)
+          return release()
+        }
+      }
+      s.run = ((feeds: Record<string, { dims: readonly number[] }>) => {
+        const shape = Object.values(feeds)[0].dims
+        if (dims) expect(shape).toEqual(dims) // a session only ever sees its own shape
+        ran.add(`${model} ${shape}`)
+        return run(feeds as never)
+      }) as typeof s.run
+      return s
+    }
+    return { ort, opened, ran, open, most: () => most }
+  }
+  const photo = async (name: string, width: number, height: number) => {
+    const img = await sharp(join(TEXT, name)).resize(width, height, { fit: 'contain', background: '#f0f0f0' }).removeAlpha().raw().toBuffer()
+    return { data: new Uint8Array(img.buffer, img.byteOffset, img.length), width, height }
+  }
+  const detect = async (models: TextModels, img: { data: Uint8Array; width: number; height: number }) => {
+    const size = detectorSize(img.width, img.height)
+    const small = await sharp(img.data, { raw: { width: img.width, height: img.height, channels: 3 } }).resize(size.width, size.height, { fit: 'fill' }).raw().toBuffer()
+    return models.detect(detectorInput(new Uint8Array(small), size.width, size.height), size.width, size.height)
+  }
+
+  it('finds the same boxes and reads the same lines as at each photo\'s own size, in a small set of shapes', async () => {
+    const own = await recording()
+    const fixed = await recording()
+    const a = new TextModels(own.open, own.ort)
+    const b = new TextModels(fixed.open, fixed.ort, own.open)
+    let read = 0
+    for (const [w, h] of [[640, 480], [480, 640], [960, 540], [540, 960], [800, 800], [700, 500], [1280, 720], [900, 600]]) {
+      for (const name of Object.keys(expected)) {
+        const img = await photo(name, w, h)
+        const boxes = await detect(a, img)
+        expect(await detect(b, img), `${name} ${w}x${h}`).toEqual(boxes)
+        // Each line three times over, so some are read together.
+        const lines = [...boxes, ...boxes, ...boxes].map((box) => recognizerInput(img.data, w, h, box))
+        const want = await a.read(lines)
+        const got = await b.read(lines)
+        expect(got.map((l) => l.text)).toEqual(want.map((l) => l.text))
+        got.forEach((l, i) => expect(l.confidence).toBeCloseTo(want[i].confidence, 4))
+        read += want.filter((l) => l.text).length
+      }
+    }
+    expect(read).toBeGreaterThan(50)
+    const allowed = [
+      ...DET_CANVASES.map((c) => `detector 1,3,${c.height},${c.width}`),
+      ...REC_WIDTHS.flatMap((w) => [1, REC_BATCH].map((n) => `recognizer ${n},3,${REC_HEIGHT},${w}`))
+    ]
+    for (const shape of fixed.ran) expect(allowed).toContain(shape)
+    expect([...fixed.ran].some((s) => s.startsWith(`recognizer ${REC_BATCH},`))).toBe(true)
+    expect(own.ran.size).toBeGreaterThan(fixed.ran.size)
+    // One recognizer per shape, opened once; only the last few detectors stay open.
+    const recognizers = fixed.opened.filter((s) => s.startsWith('recognizer'))
+    expect(new Set(recognizers).size).toBe(recognizers.length)
+    expect(new Set(fixed.opened.filter((s) => s.startsWith('detector'))).size).toBeGreaterThan(MAX_DETECTORS)
+    expect(fixed.most()).toBe(MAX_DETECTORS)
+  })
+
+  it('leaves the processor as it was: one session per model, each line at its own width', async () => {
+    const r = await recording()
+    const models = new TextModels(r.open, r.ort)
+    await models.read([16, 24, 200].map((width) => ({ tensor: new Float32Array(3 * REC_HEIGHT * width), width })))
+    expect(r.opened).toEqual(['recognizer any'])
+    expect([...r.ran]).toEqual([16, 24, 200].map((w) => `recognizer 1,3,48,${w}`))
+  })
+
+  it('moves to the processor when the graphics card fails later on, and still reads the photo', async () => {
+    const card = await recording((dims) => dims?.[3] === 640)
+    const cpu = await recording()
+    const models = new TextModels(card.open, card.ort, cpu.open)
+    await models.warmUp()
+    expect(cpu.opened).toEqual([])
+    const line = (width: number) => ({ tensor: new Float32Array(3 * REC_HEIGHT * width), width })
+    expect(await models.read([line(16), line(600)])).toHaveLength(2)
+    expect(cpu.opened).toEqual(['recognizer any'])
+    const before = card.ran.size
+    await models.read([line(16)])
+    expect(card.ran.size).toBe(before) // stays on the processor
+  })
+
+  it('says so when the graphics card fails at the start, so the caller can choose the processor', async () => {
+    const card = await recording(() => true)
+    const cpu = await recording()
+    await expect(new TextModels(card.open, card.ort, cpu.open).warmUp()).rejects.toThrow('graphics memory')
+    expect(cpu.opened).toEqual([])
   })
 })
 

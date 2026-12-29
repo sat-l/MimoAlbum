@@ -1,7 +1,7 @@
 # MimoAlbum product spec
 
-Living document. Update the **Status** lines in the same PR that changes them. Last updated: 2026-12-10
-(after #53, app at 0.2.0-beta.x). Items marked _(guess)_ are not confirmed by code, tests or the owner.
+Living document. Update the **Status** lines in the same PR that changes them. Last updated: 2026-12-29
+(after #55, app at 0.2.0-beta.x). Items marked _(guess)_ are not confirmed by code, tests or the owner.
 
 ## What MimoAlbum is
 A local-first Windows desktop app (Electron) for a personal photo and video library. All AI runs on
@@ -55,8 +55,9 @@ photos fast; the library is also browsable by people, places and things.
   filters and person names must be set separately _(guess: not checked end to end)_.
 - Gap: CLIP ViT-B/32 is small; quality on fine-grained queries is limited. A bigger or multilingual model
   is a later option, traded against download size and speed.
-- Gap: text search on GPU is slow; the recognizer's input width changes per line (dynamic shapes), which
-  DirectML handles poorly _(reported in testing, not yet measured in the repo)_.
+- Reading text on the graphics card uses fixed input sizes (#55). On a GTX 1070, generated 4:3 and 16:9
+  photos take about 160 ms instead of 330 ms (processor: 200 ms). Not yet measured on the T400 that
+  reported it (target: 400 ms or less).
 
 ### Goal 3: Stitch selected videos into vlogs automatically
 **Outcome:** select clips (and photos), press one button, and get an edited MP4: the best moments cut
@@ -83,6 +84,11 @@ together, music under it with cuts on the beat, consistent color, right aspect r
   is found. DirectML sessions use `graphOptimizationLevel: 'basic'` because the default crashed the q8
   vision model on an NVIDIA T400 (#52). If the AI process crashes natively while loading on the GPU, it
   restarts on the processor for the rest of the run and Settings says so (`ai.gpu_crashed` telemetry).
+- **Text on the graphics card** (#55): DirectML is only fast at the first input shape a session sees, so
+  each size has its own session (`ai/text-models.ts`), opened when first needed. 16:9, 3:2 and 4:3 photos
+  fit a detector size exactly; others are padded by repeating their edges, as padding can change which
+  boxes are found. The last 3 detector sizes stay open to limit graphics memory (up to about 1 GB in all).
+  If the card fails while reading, text moves to the processor until the AI restarts.
 - **Indexers:** search embeddings, faces and text each run in the background, newest first, pausable,
   with progress. Faces and text are add-ons with their own download.
 - **Limits** (nightly scale test, `scripts/scale/thresholds.json`): search by description and find similar
