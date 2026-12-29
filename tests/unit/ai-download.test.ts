@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChecksumError, downloadFile } from '../../src/main/ai/download'
 import { EventEmitter } from 'node:events'
 import { AiController } from '../../src/main/ai/controller'
@@ -290,14 +290,13 @@ describe('AI settings controls', () => {
     const ai = new AiController(settings, models, engine as unknown as AiEngine)
     ai.on('status', (s) => statuses.push(s.state === 'error' ? 'error' : String(s.engine)))
     ai.start(null)
-    await new Promise((r) => setTimeout(r, 50))
-    expect(ai.status().state).toBe('error')
+    // Wait for the status, not a fixed time: the download and three crashes take longer on a busy PC (#56).
+    await vi.waitFor(() => expect(ai.status().state).toBe('error'), { timeout: 4000, interval: 5 })
     engine.crashes = 0
     statuses.length = 0
     ai.retry()
     expect(statuses[0]).not.toBe('error') // shows it's starting at once
-    await new Promise((r) => setTimeout(r, 20))
-    expect(ai.status()).toMatchObject({ state: 'ready', engine: 'cpu' })
+    await vi.waitFor(() => expect(ai.status()).toMatchObject({ state: 'ready', engine: 'cpu' }), { timeout: 4000, interval: 5 })
   })
 
   async function withFaces() {
