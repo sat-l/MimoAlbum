@@ -10,6 +10,25 @@ export const DET_MAX = 960
 export const REC_HEIGHT = 48
 /** Longest line the recognizer is given (wider lines are squeezed). Multiple of 8. */
 export const REC_MAX_WIDTH = 1600
+/**
+ * On the graphics card the models only get these sizes (#55): DirectML prepares a model for each input
+ * shape, which takes far longer than running it. Detector inputs, smallest first: 16:9, 3:2 and 4:3
+ * photos fit exactly, as padding can change which boxes the detector finds. Others are padded.
+ */
+export const DET_CANVASES: readonly { width: number; height: number }[] = [
+  { width: 960, height: 544 },
+  { width: 544, height: 960 },
+  { width: 960, height: 640 },
+  { width: 640, height: 960 },
+  { width: 960, height: 736 },
+  { width: 736, height: 960 },
+  { width: 960, height: 960 }
+]
+/** Line widths for the recognizer on the graphics card. */
+export const REC_WIDTHS: readonly number[] = [160, 320, 640, 1280, REC_MAX_WIDTH]
+/** Lines read in one run on the graphics card, up to this width: longer ones gain little and take a lot of memory. */
+export const REC_BATCH = 4
+export const REC_BATCH_MAX_WIDTH = 640
 /** Most lines read in one photo (the biggest). */
 export const MAX_LINES = 60
 /** A pixel is text above this probability; a box is kept if its pixels average this. */
@@ -139,6 +158,65 @@ export function recognizerInput(rgb: Uint8Array, width: number, height: number, 
     }
   }
   return { tensor, width: outW }
+}
+
+/** The smallest fixed detector size (DET_CANVASES) that a detectorSize fits in. */
+export function detectorCanvas(width: number, height: number): { width: number; height: number } {
+  const c = DET_CANVASES.find((c) => c.width >= width && c.height >= height)
+  if (!c) throw new Error(`no detector size fits ${width} x ${height}`)
+  return c
+}
+
+/** Copies 3 planes into the top left of bigger ones (outWidth x outHeight, zeros) at `offset` in out. */
+export function padPlanes(planes: Float32Array, width: number, height: number, out: Float32Array, outWidth: number, outHeight: number, offset = 0) {
+  for (let c = 0; c < 3; c++) {
+    for (let y = 0; y < height; y++) {
+      const from = (c * height + y) * width
+      out.set(planes.subarray(from, from + width), offset + (c * outHeight + y) * outWidth)
+    }
+  }
+}
+
+/**
+ * A detector input made bigger by repeating its right and bottom edges. Not zeros: with those, the real
+ * detector often splits lines into words.
+ */
+export function extendEdges(planes: Float32Array, width: number, height: number, outWidth: number, outHeight: number): Float32Array {
+  const out = new Float32Array(3 * outWidth * outHeight)
+  padPlanes(planes, width, height, out, outWidth, outHeight)
+  for (let c = 0; c < 3; c++) {
+    const plane = out.subarray(c * outWidth * outHeight, (c + 1) * outWidth * outHeight)
+    for (let y = 0; y < height; y++) plane.fill(plane[y * outWidth + width - 1], y * outWidth + width, (y + 1) * outWidth)
+    for (let y = height; y < outHeight; y++) plane.copyWithin(y * outWidth, (height - 1) * outWidth, height * outWidth)
+  }
+  return out
+}
+
+/** The top left width x height of a map that is mapWidth wide: the part that isn't padding. */
+export function cropMap(map: Float32Array, mapWidth: number, width: number, height: number): Float32Array {
+  const out = new Float32Array(width * height)
+  for (let y = 0; y < height; y++) out.set(map.subarray(y * mapWidth, y * mapWidth + width), y * width)
+  return out
+}
+
+/** Lines to read in one run on the graphics card: their places in the list, and the width to pad them to. */
+export interface LineRun {
+  width: number
+  lines: number[]
+}
+
+/** Splits lines of these widths into runs of 1 or REC_BATCH lines padded to the same REC_WIDTHS width. */
+export function planLines(widths: number[]): LineRun[] {
+  const runs: LineRun[] = []
+  let above = 0
+  for (const width of REC_WIDTHS) {
+    const lines = widths.flatMap((w, i) => (w > above && w <= width ? [i] : []))
+    above = width
+    let at = 0
+    if (width <= REC_BATCH_MAX_WIDTH) for (; at + REC_BATCH <= lines.length; at += REC_BATCH) runs.push({ width, lines: lines.slice(at, at + REC_BATCH) })
+    for (; at < lines.length; at++) runs.push({ width, lines: [lines[at]] })
+  }
+  return runs
 }
 
 /**

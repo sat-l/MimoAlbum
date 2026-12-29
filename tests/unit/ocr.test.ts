@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  BOX_THRESHOLD, DET_MAX, MAX_LINES, MAX_TEXT, MIN_CONFIDENCE, REC_HEIGHT, REC_MAX_WIDTH,
-  ctcDecode, detectorInput, detectorSize, findTextBoxes, joinLines, recognizerInput, type TextBox
+  BOX_THRESHOLD, DET_CANVASES, DET_MAX, MAX_LINES, MAX_TEXT, MIN_CONFIDENCE, REC_BATCH, REC_BATCH_MAX_WIDTH, REC_HEIGHT, REC_MAX_WIDTH, REC_WIDTHS,
+  cropMap, ctcDecode, detectorCanvas, detectorInput, detectorSize, extendEdges, findTextBoxes, joinLines, padPlanes, planLines, recognizerInput, type TextBox
 } from '../../src/shared/ocr'
 
 describe('text detector input', () => {
@@ -84,6 +84,55 @@ describe('recognizer input', () => {
     const mid = (REC_HEIGHT / 2) * r.width + r.width / 2
     expect(r.tensor[mid]).toBeCloseTo(1, 5) // blue plane first
     expect(r.tensor[2 * n + mid]).toBeCloseTo(-1, 5) // red plane last
+  })
+})
+
+describe('fixed sizes for the graphics card (#55)', () => {
+  it('gives every detector size a canvas it fits in, the smallest there is', () => {
+    for (let width = 32; width <= DET_MAX; width += 32) {
+      for (let height = 32; height <= DET_MAX; height += 32) {
+        const c = detectorCanvas(width, height)
+        expect(DET_CANVASES).toContain(c)
+        expect(c.width >= width && c.height >= height).toBe(true)
+      }
+    }
+    expect(detectorCanvas(960, 544)).toEqual({ width: 960, height: 544 })
+    expect(detectorCanvas(544, 960)).toEqual({ width: 544, height: 960 })
+    // Common photo shapes fit exactly, both ways up: padding can change what the detector finds.
+    for (const [w, h] of [[4000, 3000], [6000, 4000], [3840, 2160], [3000, 3000]]) {
+      expect(detectorCanvas(detectorSize(w, h).width, detectorSize(w, h).height)).toEqual(detectorSize(w, h))
+      expect(detectorCanvas(detectorSize(h, w).width, detectorSize(h, w).height)).toEqual(detectorSize(h, w))
+    }
+    expect(detectorCanvas(960, 448)).toEqual({ width: 960, height: 544 })
+  })
+
+  it('pads each plane on the right and below with zeros, and cuts the padding off again', () => {
+    const planes = Float32Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) // 3 planes of 2 x 2
+    const out = new Float32Array(3 * 3 * 4)
+    padPlanes(planes, 2, 2, out, 3, 4)
+    expect([...out.subarray(0, 12)]).toEqual([1, 2, 0, 3, 4, 0, 0, 0, 0, 0, 0, 0])
+    expect([...out.subarray(24)]).toEqual([9, 10, 0, 11, 12, 0, 0, 0, 0, 0, 0, 0])
+    expect([...cropMap(out.subarray(0, 12), 3, 2, 2)]).toEqual([1, 2, 3, 4])
+  })
+
+  it('extends a detector input by repeating its right and bottom edges', () => {
+    const planes = Float32Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) // 3 planes of 2 x 2
+    const out = extendEdges(planes, 2, 2, 3, 4)
+    expect([...out.subarray(0, 12)]).toEqual([1, 2, 2, 3, 4, 4, 3, 4, 4, 3, 4, 4])
+    expect([...out.subarray(24)]).toEqual([9, 10, 10, 11, 12, 12, 11, 12, 12, 11, 12, 12])
+  })
+
+  it('plans every line once, in a width it fits, in runs of 1 or REC_BATCH', () => {
+    const widths = Array.from({ length: MAX_LINES }, (_, i) => 8 + ((i * 296) % REC_MAX_WIDTH))
+    const runs = planLines(widths)
+    expect(runs.flatMap((r) => r.lines).sort((a, b) => a - b)).toEqual(widths.map((_, i) => i))
+    for (const { width, lines } of runs) {
+      expect(REC_WIDTHS).toContain(width)
+      expect(lines.length === 1 || (lines.length === REC_BATCH && width <= REC_BATCH_MAX_WIDTH)).toBe(true)
+      for (const i of lines) expect(REC_WIDTHS.find((w) => w >= widths[i])).toBe(width)
+    }
+    expect(planLines([100, 100, 100, 100, 100])).toEqual([{ width: 160, lines: [0, 1, 2, 3] }, { width: 160, lines: [4] }])
+    expect(planLines([])).toEqual([])
   })
 })
 

@@ -3,7 +3,7 @@ import { ClipTokenizer } from '@shared/clip-tokenizer'
 import { DETECT_LENGTH, FACE_LENGTH } from '@shared/faces'
 import { Clip, TENSOR_LENGTH } from './clip'
 import { FaceModels } from './face-models'
-import { TextModels } from './text-models'
+import { TextModels, type OpenTextSession } from './text-models'
 import { DET_MAX, MAX_LINES, REC_HEIGHT, REC_MAX_WIDTH } from '@shared/ocr'
 
 /** Messages to the AI process. Everything arriving here is checked before use. */
@@ -39,6 +39,21 @@ export type EngineKind = 'gpu' | 'cpu'
  */
 export function sessionOptions(kind: EngineKind): { executionProviders: string[]; graphOptimizationLevel?: 'basic' } {
   return kind === 'gpu' ? { executionProviders: ['dml', 'cpu'], graphOptimizationLevel: 'basic' } : { executionProviders: ['cpu'] }
+}
+
+/**
+ * Session options that fix a model's input to one shape: each named (free) dimension with its size.
+ * The names are read from the model, as they differ between conversions and unknown ones are ignored.
+ */
+async function fixedDims(ort: typeof import('onnxruntime-node'), file: string, dims: number[]): Promise<Record<string, number>> {
+  const s = await ort.InferenceSession.create(file, { executionProviders: ['cpu'], graphOptimizationLevel: 'disabled', logSeverityLevel: 3 })
+  try {
+    const input = s.inputMetadata[0]
+    if (!input.isTensor) throw new Error('the text model has an unexpected input')
+    return Object.fromEntries(input.shape.flatMap((d, i) => (typeof d === 'string' ? [[d, dims[i]]] : [])))
+  } finally {
+    await s.release()
+  }
 }
 
 /** Most images in one request, and the longest text, path and search allowed. */
@@ -128,14 +143,15 @@ export class EngineCore {
   /** Loads the text models, on the graphics card when CLIP got it. */
   private async loadText(dir: string, gpu: boolean): Promise<EngineKind> {
     const ort = await import('onnxruntime-node')
-    const open = async (kind: EngineKind) => {
+    const opener = (kind: EngineKind): OpenTextSession => async (model, dims) => {
+      const file = join(dir, model === 'detector' ? 'textdet.onnx' : 'textrec.onnx')
       // Errors only: the PaddleOCR conversions log a warning for every unused weight.
       const options = { ...sessionOptions(kind), logSeverityLevel: 3 as const }
-      const models = new TextModels({
-        detector: await ort.InferenceSession.create(join(dir, 'textdet.onnx'), options),
-        recognizer: await ort.InferenceSession.create(join(dir, 'textrec.onnx'), options)
-      }, ort)
-      await models.read([{ tensor: new Float32Array(3 * REC_HEIGHT * 16), width: 16 }]) // fails now rather than on the first photo
+      return ort.InferenceSession.create(file, dims ? { ...options, freeDimensionOverrides: await fixedDims(ort, file, dims) } : options)
+    }
+    const open = async (kind: EngineKind) => {
+      const models = kind === 'gpu' ? new TextModels(opener('gpu'), ort, opener('cpu')) : new TextModels(opener('cpu'), ort)
+      await models.warmUp() // fails now rather than on the first photo
       return models
     }
     const wantGpu = gpu && this.kind === 'gpu'
