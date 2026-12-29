@@ -39,6 +39,8 @@ export interface BackgroundOptions {
 export abstract class BackgroundIndexer extends EventEmitter {
   private paused = false
   protected stopped = true
+  /** The library database is closed, or about to be: never read it again. */
+  private closed = false
   private looping = false
   private lastActivity = 0
   private counted: { done: number; total: number; found?: number } = { done: 0, total: 0 }
@@ -70,6 +72,12 @@ export abstract class BackgroundIndexer extends EventEmitter {
     this.wake()
   }
 
+  /** The app is quitting: stop for good. Call before the library database closes. */
+  close() {
+    this.closed = true
+    this.stop()
+  }
+
   setPaused(paused: boolean) {
     this.paused = paused
     this.emit('status', this.status())
@@ -89,6 +97,7 @@ export abstract class BackgroundIndexer extends EventEmitter {
   }
 
   protected refreshCounts() {
+    if (this.closed) return
     this.counted = this.counts()
     this.emit('status', this.status())
   }

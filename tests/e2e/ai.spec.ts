@@ -510,3 +510,32 @@ test('reads text in photos: search finds it, Info shows it and copies it', async
   await expect(win.getByTestId('info-text-copy')).toHaveText('Copied')
   expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toBe('canoes\nsea')
 })
+
+for (const how of ['closing the window', 'quitting'] as const) {
+  test(`${how} while AI is running leaves no error in the log (#58)`, async () => {
+    const photos = join(root, 'photos')
+    cpSync(resolve('tests/fixtures/media'), photos, { recursive: true })
+    await openSettings({
+      MIMO_TEST_GPU: '1', MIMO_TEST_AI_MANIFEST: manifest(),
+      MIMO_TEST_FACE_MANIFEST: faceManifest(), MIMO_TEST_TEXT_MANIFEST: textManifest()
+    })
+    await expect(win.getByTestId('ai-model-status')).toHaveAttribute('data-engine', /^(gpu|cpu)$/, { timeout: 30_000 })
+    await stubFolderPicker(app!, [photos])
+    await win.getByTestId('nav-library').click()
+    await win.getByTestId('import-folder').click()
+    await expect(win.getByTestId('photo-grid')).toHaveAttribute('data-items', '12')
+
+    const log = join(await app!.evaluate(({ app: a }) => a.getPath('logs')), 'main.log')
+    const proc = app!.process()
+    const exited = new Promise<number | null>((r) => proc.once('exit', r))
+    // A moment later, so this call can answer before the app is gone.
+    if (how === 'quitting') await app!.evaluate(({ app: a }) => void setTimeout(() => a.quit(), 50))
+    else await app!.evaluate(({ BrowserWindow }) => void setTimeout(() => BrowserWindow.getAllWindows()[0].close(), 50))
+    expect(await exited).toBe(0)
+    app = undefined
+
+    const text = readFileSync(log, 'utf8')
+    expect(text).toContain('AI running on the') // the right log
+    expect(text).not.toMatch(/uncaughtException|unhandledRejection|AI process stopped|could not start/)
+  })
+}

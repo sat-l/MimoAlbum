@@ -138,10 +138,11 @@ const indexer = manifest
   : null
 // Load the search index once AI is ready, so the first search doesn't wait for it.
 let warmed = false
+let warmTimer: NodeJS.Timeout | undefined
 ai.on('status', () => {
   if (warmed || !semantic || !ai.ready) return
   warmed = true
-  setTimeout(() => semantic.size, 2000)
+  warmTimer = setTimeout(() => semantic.size, 2000)
 })
 ai.setDataClearer(() => {
   library.db.clearEmbeddings()
@@ -409,6 +410,9 @@ app.whenReady().then(() => {
 })
 
 app.on('before-quit', () => {
+  // Everything that reads the library stops before its database closes.
+  clearTimeout(warmTimer)
+  ai.close()
   heic.close()
   library.close()
   library.db.close()

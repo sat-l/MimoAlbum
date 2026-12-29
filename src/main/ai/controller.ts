@@ -53,6 +53,8 @@ export class AiController extends EventEmitter {
   private clearIndex: (() => void) | null = null
   private downloadStarted = 0
   private addOns = new Map<AddOnName, AddOn>()
+  /** The app is quitting: nothing may start again. */
+  private closed = false
 
   constructor(
     private readonly settings: SettingsStore,
@@ -184,6 +186,7 @@ export class AiController extends EventEmitter {
       this.track(`ai.${a.name}_started`, { engine: kind, ms: Date.now() - t0 })
       a.indexer.start()
     } catch (e) {
+      if (this.closed) return // the app is quitting: no failure
       this.loadingOnGpu = false
       log.error(`${a.name} models could not start`, e)
       this.track(`ai.${a.name}_failed`)
@@ -289,6 +292,21 @@ export class AiController extends EventEmitter {
     this.emit('status', this.status())
   }
 
+  /**
+   * Call when the app quits, before the library database closes: ends the AI process on purpose
+   * (so it isn't taken for a crash) and stops the indexers for good. The user's settings stay.
+   */
+  close() {
+    this.closed = true
+    this.indexer?.close()
+    for (const a of this.addOns.values()) {
+      a.indexer.close()
+      a.loaded = false
+    }
+    this.engine.stop()
+    this.engineState = null
+  }
+
   /** Tries again after an error: the download, or starting the AI. */
   retry() {
     if (!this.settings.get().ai.enabled) return
@@ -326,6 +344,7 @@ export class AiController extends EventEmitter {
   }
 
   private async startEngine() {
+    if (this.closed) return
     const ai = this.settings.get().ai
     if (!ai.enabled || this.models.status().state !== 'ready' || this.engineState !== null || this.engineError) return
     this.engineState = 'starting'
@@ -344,7 +363,8 @@ export class AiController extends EventEmitter {
       this.startAddOns()
     } catch (e) {
       // The process died and the exit handler already started again: leave that attempt alone.
-      if (attempt !== this.startAttempt) return
+      // Or the app is quitting, which is no failure.
+      if (this.closed || attempt !== this.startAttempt) return
       this.loadingOnGpu = false
       log.error('AI could not start', e)
       this.track('ai.engine_failed')
